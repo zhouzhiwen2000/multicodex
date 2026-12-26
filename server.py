@@ -150,7 +150,11 @@ class Channel:
                     )
                     self.proc.stdin.write(bundle())
                 result = self.pool.submit(self.exchange, req).result(
-                    timeout=115 if req["op"] in ("send", "attach", "steer") else 60
+                    timeout=160
+                    if req["op"] == "goal"
+                    else 115
+                    if req["op"] in ("send", "attach", "steer")
+                    else 60
                 )
             except (OSError, TimeoutError, ValueError) as e:
                 self.disconnect()

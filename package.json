@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc --noEmit && vite build",
     "start": "py -3.13 -B server.py",
-    "test": "py -3.13 -B -m unittest discover -s tests",
+    "test": "node --test tests/slash.test.mjs && py -3.13 -B -m unittest discover -s tests",
     "test:native": "py -3.13 -B tests/native_flow.py",
     "format": "prettier --write src index.html vite.config.ts tsconfig.json"
   },

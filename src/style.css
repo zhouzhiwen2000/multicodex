@@ -1140,6 +1140,101 @@ h2 {
 .popup.effort {
   min-width: 145px;
 }
+.popup.commands {
+  left: 0;
+  width: min(400px, 100%);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.commands.below {
+  top: calc(100% + 10px);
+  bottom: auto;
+}
+.popup.commands > button {
+  justify-content: flex-start;
+  height: 40px;
+  gap: 9px;
+  align-items: center;
+}
+.commands strong {
+  font-weight: 600;
+  min-width: 70px;
+}
+.commands span {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.commands svg:last-child {
+  margin-left: auto;
+}
+.commands > button[aria-selected='true'] {
+  color: var(--blue);
+  background: var(--tint);
+}
+.commands > button[aria-selected='true'] span {
+  color: var(--label);
+}
+.goal-summary {
+  max-width: 100%;
+  margin: 0 0 8px;
+  color: var(--blue);
+}
+.goal-summary span {
+  color: var(--label);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.goal-dialog {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  width: min(465px, 94vw);
+  max-height: 90dvh;
+  border-radius: 19px;
+  padding: 0;
+  box-shadow: var(--shadow);
+}
+.goal-dialog::backdrop {
+  background: #0a10254d;
+}
+.goal-dialog header > svg {
+  color: var(--blue);
+}
+.goal-dialog form {
+  padding: 8px 20px 20px;
+}
+.goal-dialog textarea {
+  margin-top: 10px;
+  resize: vertical;
+  min-height: 90px;
+}
+.goal-dialog textarea:focus {
+  border-color: var(--blue);
+}
+.goal-dialog p,
+.goal-dialog label {
+  font-size: 13px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+.goal-dialog label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.goal-dialog input[type='number'] {
+  width: 50%;
+  padding: 6px 10px;
+}
+.goal-dialog .danger {
+  color: #dc5252;
+  padding: 6px;
+}
+.goal-dialog .warning {
+  padding: 12px 0;
+}
 .popup.directory {
   left: 0;
   width: min(420px, 100%);

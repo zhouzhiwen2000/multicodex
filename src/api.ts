@@ -55,7 +55,14 @@ export type Row = {
   call?: string
   duration?: number
 }
+export type Goal = {
+  objective: string
+  status: 'active' | 'paused' | 'blocked' | 'usageLimited' | 'budgetLimited' | 'complete'
+  tokenBudget: number | null
+  tokensUsed: number
+}
 export type Live = {
+  goal?: Goal | null
   connected?: boolean
   turn?: string
   prompts?: Prompt[]

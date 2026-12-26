@@ -230,6 +230,7 @@ function Workspace({
   }
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
+      if (e.defaultPrevented || document.querySelector('dialog[open]')) return
       if (e.key === 'Escape') {
         setMenu(undefined)
         setRename(undefined)
@@ -264,6 +265,7 @@ function Workspace({
   }
   const operate = async (t: Thread, op: string, options: object = {}) => {
     setMenu(undefined)
+    if (op === 'compact' && !confirm('让 Codex 压缩当前会话的上下文？')) return
     if (op === 'archive' && !confirm('归档“' + t.title + '”？可从已归档列表恢复。')) return
     try {
       const result = await api(op, { host: key, sid: t.id, ...options })
@@ -585,6 +587,10 @@ function Workspace({
             refresh={refresh}
             select={choose}
             fork={() => th && operate(th, 'fork')}
+            compact={() => th && operate(th, 'compact')}
+            rename={() => setRename(th)}
+            newChat={newChat}
+            settings={settings}
             notify={notify}
           />
         ) : (
@@ -636,11 +642,7 @@ function Workspace({
                   <GitFork />
                   创建分支
                 </button>
-                <button
-                  onClick={() => {
-                    if (confirm('让 Codex 压缩当前会话的上下文？')) void operate(t, 'compact')
-                  }}
-                >
+                <button onClick={() => operate(t, 'compact')}>
                   <Minimize2 />
                   压缩上下文
                 </button>

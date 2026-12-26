@@ -64,6 +64,7 @@ class Runtime:
         self.requests = {}
         self.active = {}
         self.live = {}
+        self.goals = {}
         self.attached = {}
         self.async_questions = {}
         self.shared = False
@@ -189,6 +190,7 @@ class Runtime:
         self.requests.clear()
         self.async_questions.clear()
         self.active.clear()
+        self.goals.clear()
         self.attached.clear()
 
     def close(self):
@@ -248,6 +250,12 @@ class Runtime:
             }
             return
         if not sid:
+            return
+        if method == "thread/goal/updated":
+            self.goals[sid] = p["goal"]
+            return
+        if method == "thread/goal/cleared":
+            self.goals.pop(sid, None)
             return
         live = self.live.setdefault(sid, {})
         if method == "turn/started":
@@ -354,6 +362,7 @@ class Runtime:
                 turn=self.active.get(sid),
                 prompts=prompts,
                 connected=sid in self.attached,
+                goal=self.goals.get(sid),
                 shared=self.shared,
             )
 
@@ -444,7 +453,69 @@ class Runtime:
             raise ValueError("原客户端暂不允许直接输入")
         self.remember(res)
 
+    def start(self, data):
+        cwd = Path(data.get("cwd") or Path.home()).expanduser()
+        if not cwd.is_absolute() or not cwd.is_dir():
+            raise ValueError("项目文件夹不存在，请使用目标环境的绝对路径")
+        self.ensure()
+        args = {"cwd": str(cwd)}
+        if data.get("model"):
+            args["model"] = data["model"]
+        return self.remember(self.call("thread/start", args))
+
+    def goal(self, sid, data):
+        action = data["action"]
+        if action == "get":
+            if sid not in self.attached:
+                record(sid)
+            self.ensure()
+            res = self.call("thread/goal/get", {"threadId": sid})
+        else:
+            args = {"origin": "user"}
+            if action == "start":
+                objective = data.get("objective", "").strip()
+                if not objective:
+                    raise ValueError("请填写会话目标")
+                budget = data.get("tokenBudget")
+                if budget is not None and (
+                    type(budget) is not int or budget < 1 or budget > 2**53 - 1
+                ):
+                    raise ValueError("Token 预算应为正整数")
+                args.update(objective=objective, tokenBudget=budget, status="active")
+            elif action in ("pause", "resume"):
+                args["status"] = "paused" if action == "pause" else "active"
+            elif action != "clear":
+                raise ValueError("未知目标操作")
+            new = None
+            if not sid and action == "start":
+                new = self.start(data)
+                sid = new["id"]
+            else:
+                self.attach(sid)
+            args["threadId"] = sid
+            if action == "clear":
+                self.call("thread/goal/clear", args)
+                res = {"goal": None}
+            else:
+                # Activating a goal already starts its turn. Never send it twice.
+                res = self.call("thread/goal/set", args)
+            if new:
+                # A goal-only thread has no user message for the sidebar title.
+                new["title"] = " ".join(objective.split())[:80]
+                res["new"] = new
+                try:
+                    self.call(
+                        "thread/name/set", {"threadId": sid, "name": new["title"]}
+                    )
+                except ValueError:
+                    res["warning"] = "目标已启动，自动命名失败，请手动重命名"
+        with self.lock:
+            self.goals[sid] = res["goal"]
+        return res
+
     def action(self, op, sid, data):
+        if op == "goal":
+            return self.goal(sid, data)
         if op == "answer":
             return self.answer(sid, data)
         if op == "interrupt":
@@ -501,11 +572,7 @@ class Runtime:
             raise ValueError("请先输入消息")
         new = None
         if not sid and op == "send":
-            cwd = Path(data.get("cwd") or Path.home()).expanduser()
-            if not cwd.is_absolute() or not cwd.is_dir():
-                raise ValueError("项目文件夹不存在，请使用目标环境的绝对路径")
-            self.ensure()
-            new = self.remember(self.call("thread/start", {"cwd": str(cwd)}))
+            new = self.start(data)
             sid = new["id"]
         else:
             self.attach(sid)

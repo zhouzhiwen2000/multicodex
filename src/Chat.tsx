@@ -18,7 +18,11 @@ import {
   Terminal,
   ChevronRight,
   Server,
+  Target,
 } from 'lucide-react'
+import { CommandMenu } from './CommandMenu'
+import { GoalDialog, goalStatus } from './GoalDialog'
+import { parseCommand, slashMenu, type Command } from './slash'
 import { Approval, Streaming, Timeline } from './Messages'
 import {
   api,
@@ -26,6 +30,7 @@ import {
   projectName,
   save,
   saved,
+  useSaved,
   type Host,
   type Thread,
   type Page,
@@ -45,6 +50,10 @@ type Props = {
   refresh: () => void
   select: (t: Thread) => void
   fork: () => void
+  compact: () => void
+  rename: () => void
+  newChat: () => void
+  settings: () => void
   notify: (s: string) => void
 }
 
@@ -58,6 +67,10 @@ export default function Chat({
   refresh,
   select,
   fork,
+  compact,
+  rename,
+  newChat,
+  settings,
   notify,
 }: Props) {
   const sid = thread?.id || '',
@@ -76,8 +89,10 @@ export default function Chat({
     [images, setImages] = useState<string[]>([])
   const [models, setModels] = useState<Model[]>([]),
     [model, setModel] = useState(''),
-    [effort, setEffort] = useState(''),
-    [plan, setPlan] = useState(false)
+    [effort, setEffort] = useState('')
+  const [plan, setPlan] = useSaved('plan:' + host.id + sid, false)
+  const [goalDialog, setGoalDialog] = useState<{ initial: string; fromMenu: boolean }>()
+  const [highlight, setHighlight] = useState(0)
   const [popup, setPopup] = useState(''),
     [modelErr, setModelErr] = useState(''),
     [path, setPath] = useState(cwd)
@@ -236,31 +251,37 @@ export default function Chat({
     }
   }
   const active = !!live.turn
-  const send = async () => {
-    if (busy || (!text.trim() && !images.length)) return
+  const commandState = { thread: !!sid, active, plan }
+  const options = popup === 'slash' ? slashMenu(text, commandState) : []
+  const selected = Math.min(highlight, options.length - 1)
+  const send = async (body: string, planning: boolean) => {
+    if (busy || (!body.trim() && !images.length)) return
     setBusy(true)
     setPopup('')
     try {
       const result = await api(active ? 'steer' : 'send', {
         ...scope,
-        text,
+        text: body,
         images,
         cwd,
         turn: live.turn,
         model,
         effort,
-        mode: plan ? 'plan' : 'default',
+        mode: planning ? 'plan' : 'default',
       })
       save(draft, '')
       refresh()
       if (!alive.current) return
-      setPending(text.trim())
+      setPending(body.trim())
       setText('')
       setImages([])
       if (result.new) {
+        save('plan:' + host.id + result.new.id, planning)
+        setPlan(false)
         select(result.new)
         return
       }
+      setPlan(planning)
       toBottom()
       requestNow.current()
     } catch (e: any) {
@@ -287,6 +308,67 @@ export default function Chat({
       setModelErr(e.message)
     }
   }
+  function runCommand(name: Command, argument = '') {
+    if (busy) return
+    if (!slashMenu('/' + name, commandState).some((c) => c.name === name)) {
+      notify('当前会话状态下无法使用 /' + name)
+      return
+    }
+    if (argument && name !== 'goal' && name !== 'plan') {
+      notify('/' + name + ' 需要单独使用')
+      return
+    }
+    if (images.length && ['goal', 'new', 'settings', 'fork'].includes(name)) {
+      notify('请先发送或移除已添加的图片')
+      return
+    }
+    setPopup('')
+    if (name === 'goal') {
+      setGoalDialog({ initial: argument, fromMenu: true })
+      return
+    }
+    if (name === 'plan' && argument) {
+      void send(argument, true)
+      return
+    }
+    edit('')
+    switch (name) {
+      case 'plan':
+        setPlan(!plan)
+        input.current?.focus()
+        break
+      case 'model':
+        void getModels()
+        break
+      case 'effort':
+        setPopup('effort')
+        break
+      case 'stop':
+        void action('interrupt', { turn: live.turn })
+        break
+      case 'new':
+        newChat()
+        break
+      case 'fork':
+        fork()
+        break
+      case 'compact':
+        compact()
+        break
+      case 'rename':
+        rename()
+        break
+      case 'settings':
+        settings()
+        break
+    }
+  }
+  function submit() {
+    const command = parseCommand(text)
+    if (options[selected]) runCommand(options[selected].name)
+    else if (command) runCommand(command.name, command.argument)
+    else void send(text, plan)
+  }
   const current = model || thread?.model || '默认模型'
   const efforts = models.find((m) => m.name === current)?.efforts || ['low', 'medium', 'high', 'xhigh']
   const effortName: Record<string, string> = {
@@ -309,6 +391,30 @@ export default function Chat({
   const HostIcon = host.kind === 'wsl' ? Terminal : host.kind === 'ssh' ? Server : Monitor
   return (
     <div className={'dialogue ' + (!sid ? 'welcome' : '')} onClick={() => setPopup('')}>
+      {goalDialog && (
+        <GoalDialog
+          {...scope}
+          cwd={cwd}
+          model={model}
+          initial={goalDialog.initial}
+          close={() => {
+            setGoalDialog(undefined)
+            requestAnimationFrame(() => input.current?.focus())
+          }}
+          done={(result) => {
+            if (goalDialog.fromMenu) edit('')
+            setGoalDialog(undefined)
+            if (result.warning) notify(result.warning)
+            refresh()
+            if (!alive.current) return
+            if (result.new) select(result.new)
+            else {
+              setLive((prev) => ({ ...prev, goal: result.goal }))
+              requestNow.current()
+            }
+          }}
+        />
+      )}
       {sid ? (
         <div
           className="scroll"
@@ -400,6 +506,18 @@ export default function Chat({
         </div>
       )}
       <div className="bottom">
+        {live.goal && !thread?.archived && (
+          <button
+            className="chip goal-summary"
+            title={live.goal.objective}
+            onClick={() => setGoalDialog({ initial: '', fromMenu: false })}
+          >
+            <Target size={15} />
+            {goalStatus[live.goal.status]}
+            <span>{live.goal.objective}</span>
+            <ChevronRight size={15} />
+          </button>
+        )}
         {jump && sid && (
           <button className="icon jump" title="回到最新" onClick={toBottom}>
             <ArrowDown />
@@ -435,6 +553,14 @@ export default function Chat({
               void attach([...e.dataTransfer.files])
             }}
           >
+            {options.length > 0 && (
+              <CommandMenu
+                items={options}
+                index={selected}
+                highlight={setHighlight}
+                choose={runCommand}
+              />
+            )}
             {popup === 'path' && (
               <div className="popup directory">
                 <b>项目文件夹 · {host.name}</b>
@@ -494,13 +620,28 @@ export default function Chat({
               ref={input}
               rows={1}
               aria-label="消息"
+              aria-autocomplete="list"
+              aria-controls={options.length ? 'commands' : undefined}
+              aria-activedescendant={options.length ? 'cmd-' + options[selected].name : undefined}
               value={text}
               disabled={busy}
               placeholder={
-                active ? '补充说明或调整方向…' : sid ? '发消息给 Codex…' : '描述任务，或粘贴图片…'
+                active
+                  ? '补充说明或调整方向…'
+                  : plan
+                    ? '描述要规划的任务…'
+                    : sid
+                      ? '发消息给 Codex，输入 / 查看命令'
+                      : '描述任务、粘贴图片，或输入 / 查看命令'
               }
               onFocus={() => setPopup('')}
-              onChange={(e) => edit(e.target.value)}
+              onBlur={() => setPopup((current) => (current === 'slash' ? '' : current))}
+              onChange={(e) => {
+                const value = e.target.value
+                edit(value)
+                setHighlight(0)
+                setPopup(slashMenu(value, commandState).length ? 'slash' : '')
+              }}
               onPaste={(e) => {
                 if (e.clipboardData.files.length) {
                   e.preventDefault()
@@ -508,14 +649,29 @@ export default function Chat({
                 }
               }}
               onKeyDown={(e) => {
-                if (
-                  e.key === 'Enter' &&
-                  !e.nativeEvent.isComposing &&
-                  !e.shiftKey &&
-                  (prefs.enter || e.ctrlKey || e.metaKey)
-                ) {
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+                if (options.length && !e.shiftKey) {
+                  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    setHighlight(
+                      (selected + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length,
+                    )
+                    return
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setPopup('')
+                    return
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault()
+                    submit()
+                    return
+                  }
+                }
+                if (e.key === 'Enter' && !e.shiftKey && (prefs.enter || e.ctrlKey || e.metaKey)) {
                   e.preventDefault()
-                  void send()
+                  submit()
                 }
               }}
             />
@@ -537,6 +693,8 @@ export default function Chat({
               <button
                 className={'mode ' + (plan ? 'chosen' : '')}
                 title="计划模式"
+                aria-pressed={plan}
+                disabled={active}
                 onClick={() => setPlan(!plan)}
               >
                 <ClipboardList size={16} />
@@ -624,7 +782,8 @@ export default function Chat({
                   className="send"
                   title={active ? '补充消息' : '发送'}
                   disabled={busy || (!text.trim() && !images.length)}
-                  onClick={send}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={submit}
                 >
                   {busy ? <LoaderCircle className="spin" /> : <ArrowUp strokeWidth={2.6} />}
                 </button>

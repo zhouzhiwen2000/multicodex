@@ -182,8 +182,40 @@ try:
     until(lambda: any(x["id"] == sid and x["archived"] for x in inventory()))
     c.action("unarchive", sid, {})
     until(lambda: any(x["id"] == sid and not x["archived"] for x in inventory()))
+    assert c.action("goal", sid, dict(action="get"))["goal"] is None
+    mock.arrived.clear()
+    mock.release.clear()
+    result = c.action(
+        "goal",
+        "",
+        dict(action="start", cwd=str(work), objective="offline goal", tokenBudget=500),
+    )
+    gid = result["new"]["id"]
+    until(mock.arrived.is_set)
+    assert c.snapshot(gid)["goal"]["status"] == "active"
+    until(
+        lambda: any(
+            t["id"] == gid and t["title"] == "offline goal" for t in inventory()
+        )
+    )
+    assert c.action("goal", gid, dict(action="pause"))["goal"]["status"] == "paused"
+    c.action("interrupt", gid, dict(turn=c.snapshot(gid)["turn"]))
+    until(lambda: not c.snapshot(gid)["turn"])
+    mock.release.set()
+    c.close()
+    c = Runtime()
+    assert c.action("goal", gid, dict(action="get"))["goal"]["tokenBudget"] == 500
+    assert not c.attached
+    mock.arrived.clear()
+    mock.release.clear()
+    assert c.action("goal", gid, dict(action="resume"))["goal"]["status"] == "active"
+    until(mock.arrived.is_set)
+    c.action("goal", gid, dict(action="clear"))
+    assert c.snapshot(gid)["goal"] is None
+    c.action("interrupt", gid, dict(turn=c.snapshot(gid)["turn"]))
+    until(lambda: not c.snapshot(gid)["turn"])
     print(
-        "Passed: native start, image, question, reply, stream, rename, resume, fork, steer, interrupt, archive, restore"
+        "Passed: native start, image, question, reply, stream, rename, resume, fork, steer, interrupt, archive, restore, goals"
     )
 finally:
     mock.release.set()

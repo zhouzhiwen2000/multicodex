@@ -1,0 +1,48 @@
+const labels = {
+  plan: '进入计划模式',
+  goal: '设置或管理会话目标',
+  model: '切换模型',
+  effort: '调整推理强度',
+  new: '在当前项目新建会话',
+  rename: '重命名会话',
+  fork: '从当前会话创建分支',
+  compact: '压缩上下文',
+  stop: '停止当前任务',
+  settings: '打开设置',
+}
+
+export type Command = keyof typeof labels
+const commands = Object.keys(labels) as Command[]
+
+export function parseCommand(text: string) {
+  const match = /^[\/／]([a-z]+)(?:\s+([\s\S]*))?$/i.exec(text.trimStart())
+  const name = match?.[1].toLowerCase() as Command
+  if (!commands.includes(name)) return
+  return { name, argument: match?.[2]?.trim() ?? '' }
+}
+
+export function slashMenu(text: string, state: { thread: boolean; active: boolean; plan: boolean }) {
+  const token = /^[\/／]([a-z]*)$/i.exec(text.trimStart())
+  if (!token) return []
+  return commands
+    .filter((name) => {
+      if (!name.startsWith(token[1].toLowerCase())) return false
+      switch (name) {
+        case 'compact':
+        case 'fork':
+        case 'rename':
+          return state.thread && !state.active
+        case 'new':
+          return state.thread
+        case 'model':
+        case 'effort':
+        case 'plan':
+          return !state.active
+        case 'stop':
+          return state.active
+        default:
+          return true
+      }
+    })
+    .map((name) => ({ name, label: name === 'plan' && state.plan ? '退出计划模式' : labels[name] }))
+}
