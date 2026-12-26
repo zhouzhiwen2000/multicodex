@@ -297,11 +297,104 @@ aside.hidden,
   color: var(--blue);
   font-weight: 600;
 }
-.host-tabs {
-  overflow: auto;
+.host-switcher {
+  position: relative;
+  min-width: 0;
   flex-shrink: 0;
-  scrollbar-width: none;
   margin: 0 3px;
+}
+.host-rail {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-auto-flow: column;
+  gap: 3px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+}
+.host-rail button {
+  padding: 6px;
+  gap: 5px;
+  min-width: 0;
+  scroll-snap-align: start;
+}
+.host-rail button:focus-visible {
+  outline-offset: -2px;
+}
+.host-rail.compact button svg {
+  display: none;
+}
+.host-rail button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.host-tabs .host-more {
+  flex: 0 0 29px;
+  padding: 0;
+  color: var(--label);
+}
+.host-more:hover:not(:disabled),
+.host-more[aria-expanded='true'] {
+  background: var(--bg);
+  color: var(--blue);
+}
+.host-more[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.host-picker {
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 0;
+  width: 100%;
+  z-index: 12;
+  border-radius: 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  padding: 6px;
+}
+.host-picker .search {
+  margin: 2px 2px 6px;
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 6px;
+  height: 35px;
+}
+.host-results {
+  max-height: min(370px, calc(100dvh - 220px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.host-results button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px 10px;
+  gap: 10px;
+  text-align: left;
+  font-size: 13px;
+}
+.host-results button span {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.host-results button small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.host-results button.highlighted {
+  background: var(--soft);
+}
+.host-results button[aria-selected='true'] {
+  color: var(--blue);
+}
+.host-results button.highlighted[aria-selected='true'] {
+  background: var(--tint);
 }
 .new-chat {
   margin: 16px 3px 10px;

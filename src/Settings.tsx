@@ -15,7 +15,7 @@ import {
   Settings2,
   Network,
 } from 'lucide-react'
-import { api, desktop, type Host, type Prefs } from './api'
+import { api, closeDesktop, desktop, type Host, type Prefs } from './api'
 
 export function Settings({
   hosts,
@@ -208,11 +208,7 @@ export function Settings({
               <button
                 className="secondary"
                 onClick={async () => {
-                  try {
-                    if (!(await api('window', { action: 'close' }))) notify('请使用窗口关闭按钮退出')
-                  } catch {
-                    notify('请使用窗口关闭按钮退出')
-                  }
+                  if (!(await closeDesktop())) notify('请使用窗口关闭按钮退出')
                 }}
               >
                 <LogOut />

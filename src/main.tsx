@@ -15,9 +15,6 @@ import {
   Archive,
   ArchiveRestore,
   LoaderCircle,
-  Terminal,
-  Monitor,
-  Server,
   Plus,
   Copy,
   GitFork,
@@ -47,22 +44,7 @@ import { WindowControls } from './WindowControls'
 import Chat from './Chat'
 import './style.css'
 
-const Win = () => (
-  <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-    <path d="M1 2.6 7 1.8v5.7H1zm7-1L15 .6v6.9H8zM1 8.5h6v5.8l-6-.8zm7 0h7v7l-7-1z" />
-  </svg>
-)
-function hostIcon(host: Host) {
-  return host.kind === 'windows' ? (
-    <Win />
-  ) : host.kind === 'local' ? (
-    <Monitor size={15} />
-  ) : host.kind === 'wsl' ? (
-    <Terminal size={16} strokeWidth={2.2} />
-  ) : (
-    <Server size={15} />
-  )
-}
+import { HostTabs } from './HostTabs'
 
 type Menu = { x: number; y: number; t: Thread }
 const empty: Inventory = { items: [], busy: [], waiting: [], cli: true, home: '' }
@@ -442,19 +424,7 @@ function Workspace({
             <PanelLeft />
           </button>
         </div>
-        <div className="host-tabs tabs">
-          {hosts.map((h) => (
-            <button
-              key={h.id}
-              className={key === h.id ? 'selected' : ''}
-              title={h.target}
-              onClick={() => setHid(h.id)}
-            >
-              {hostIcon(h)}
-              {h.name}
-            </button>
-          ))}
-        </div>
+        <HostTabs hosts={hosts} value={key} select={setHid} />
         <button className="primary new-chat" title="新建会话 (Alt+N)" onClick={newChat}>
           <SquarePen size={17} />
           新建会话

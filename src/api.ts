@@ -85,6 +85,8 @@ export type Prefs = { theme: string; size: number; enter: boolean; showTools: bo
 
 export const desktop = new URLSearchParams(location.search).has('desktop')
 
+export const closeDesktop = () => api<boolean>('window', { action: 'close' }).catch(() => false)
+
 export async function api<T = any>(op: string, body: object = {}): Promise<T> {
   let res: Response
   try {

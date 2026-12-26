@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { desktop } from './api'
+import { closeDesktop, desktop } from './api'
 
 type Action = 'ready' | 'minimize' | 'toggle' | 'close'
 type Bridge = { api?: { window_control?: (action: Action) => Promise<boolean | null> } }
@@ -53,7 +53,9 @@ export function WindowControls() {
         className="window-close"
         title="关闭窗口"
         aria-label="关闭窗口"
-        onClick={() => native()?.('close')}
+        onClick={async () => {
+          if (!(await closeDesktop())) void native()?.('close')
+        }}
       >
         <svg viewBox="0 0 16 16">
           <path d="m3.5 3.5 9 9m0-9-9 9" />

@@ -163,6 +163,11 @@ def smoke_check(window, passed):
                 break
             time.sleep(0.15)
     finally:
+        if os.name == "nt" and passed.is_set():
+            window.run_js("document.querySelector('.window-close').click()")
+            if window.events.closed.wait(5):
+                return
+            passed.clear()
         window.destroy()
 
 
