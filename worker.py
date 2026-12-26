@@ -55,7 +55,7 @@ def dispatch(data):
     return runtime.action(op, sid, data)
 
 
-if __name__ == "__main__":
+def run():
     try:
         for line in sys.stdin.buffer:
             try:
@@ -67,3 +67,7 @@ if __name__ == "__main__":
             sys.stdout.buffer.flush()
     finally:
         runtime.close()
+
+
+if __name__ == "__main__":
+    run()

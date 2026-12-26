@@ -16,6 +16,7 @@ import {
   ArchiveRestore,
   LoaderCircle,
   Terminal,
+  Monitor,
   Server,
   Plus,
   Copy,
@@ -53,6 +54,8 @@ const Win = () => (
 function hostIcon(host: Host) {
   return host.kind === 'windows' ? (
     <Win />
+  ) : host.kind === 'local' ? (
+    <Monitor size={15} />
   ) : host.kind === 'wsl' ? (
     <Terminal size={16} strokeWidth={2.2} />
   ) : (
@@ -88,6 +91,11 @@ function App() {
   useEffect(() => {
     void loadHosts()
   }, [loadHosts])
+  useEffect(() => {
+    const blocked = () => notify('还有任务正在执行或连接未响应，请稍后再退出')
+    window.addEventListener('close-blocked', blocked)
+    return () => window.removeEventListener('close-blocked', blocked)
+  }, [])
   useEffect(() => {
     if (!notice) return
     const timeout = setTimeout(() => notify(''), 4800)

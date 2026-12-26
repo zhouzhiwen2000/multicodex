@@ -14,7 +14,7 @@ import {
   Settings2,
   Network,
 } from 'lucide-react'
-import { api, type Host, type Prefs } from './api'
+import { api, desktop, type Host, type Prefs } from './api'
 
 export function Settings({
   hosts,
@@ -135,11 +135,13 @@ export function Settings({
           <section>
             {hosts.map((h) => (
               <div className="setting" key={h.id}>
-                {h.kind === 'wsl' ? <Terminal /> : h.kind === 'windows' ? <Monitor /> : <Server />}
+                {h.kind === 'wsl' ? <Terminal /> : h.kind === 'ssh' ? <Server /> : <Monitor />}
                 <span>
                   {h.name}
                   <small>
-                    {h.kind === 'windows' ? '本机 Codex' : h.target + (h.port ? ':' + h.port : '')}
+                    {h.kind === 'windows' || h.kind === 'local'
+                      ? '本机 Codex'
+                      : h.target + (h.port ? ':' + h.port : '')}
                   </small>
                 </span>
                 {h.kind === 'ssh' ? (
@@ -199,12 +201,12 @@ export function Settings({
           </section>
           <div className="setting">
             <span>
-              MultiCodex <small>本机服务 · {location.host}</small>
+              MultiCodex <small>{desktop ? '桌面版' : '本机服务 · ' + location.host}</small>
             </span>
             <button
               className="secondary"
               onClick={async () => {
-                if (confirm('退出本机服务？'))
+                if (confirm(desktop ? '退出 MultiCodex？' : '退出本机服务？'))
                   try {
                     await api('shutdown')
                     setOff(true)
@@ -214,7 +216,7 @@ export function Settings({
               }}
             >
               <Power />
-              退出服务
+              {desktop ? '退出应用' : '退出服务'}
             </button>
           </div>
         </div>

@@ -11,7 +11,6 @@ import subprocess
 import sys
 import threading
 import uuid
-import webbrowser
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -78,7 +77,9 @@ def validate_remote(data):
 
 
 def command(h):
-    if h["kind"] == "windows":
+    if h["kind"] in ("windows", "local"):
+        if getattr(sys, "frozen", False):
+            return [sys.executable, "--local-worker"]
         return [
             str(Path(sys.executable).with_name("python.exe"))
             if os.name == "nt"
@@ -148,7 +149,11 @@ class Channel:
                         creationflags=NO_WINDOW,
                         cwd=str(Path.home()),
                     )
-                    self.proc.stdin.write(bundle())
+                    if not (
+                        getattr(sys, "frozen", False)
+                        and self.host["kind"] in ("windows", "local")
+                    ):
+                        self.proc.stdin.write(bundle())
                 result = self.pool.submit(self.exchange, req).result(
                     timeout=160
                     if req["op"] == "goal"
@@ -162,6 +167,7 @@ class Channel:
                     "ssh": "SSH 连接不可用。请在本机确认主机指纹、密钥登录和远端 Python 3.9+。",
                     "wsl": "WSL 读取进程已断开，请检查发行版和 Python 3.9+。",
                     "windows": "本机读取进程已断开。",
+                    "local": "本机读取进程已断开。",
                 }[self.host["kind"]]
                 raise ValueError(message + " 写入不会自动重试。") from e
             if not result["ok"]:
@@ -187,6 +193,8 @@ class Channel:
 class Hosts:
     def __init__(self):
         self.lock = threading.RLock()
+        self.writes = 0
+        self.closing = False
         self.channels = {}
         self.hosts = {}
         names = distros()
@@ -195,10 +203,15 @@ class Hosts:
             self.hosts[key] = dict(
                 id=key, kind="wsl", name="WSL" if len(names) == 1 else name, target=name
             )
-        self.hosts["windows"] = dict(
-            id="windows",
-            kind="windows",
-            name="Windows" if os.name == "nt" else "本机",
+        local = "windows" if os.name == "nt" else "local"
+        self.hosts[local] = dict(
+            id=local,
+            kind=local,
+            name="Windows"
+            if os.name == "nt"
+            else "macOS"
+            if sys.platform == "darwin"
+            else "Linux",
             target="localhost",
         )
         if CONFIG.is_file():
@@ -218,7 +231,38 @@ class Hosts:
         tmp.replace(CONFIG)
         self.hosts = hosts
 
+    def prepare_close(self):
+        with self.lock:
+            if self.writes or any(
+                c.request({"op": "activity"})
+                for c in self.channels.values()
+                if c.proc and c.proc.poll() is None
+            ):
+                raise ValueError("还有任务正在执行，请完成后再退出")
+            self.closing = True
+
     def handle(self, data):
+        write = data["op"] not in (
+            "list",
+            "history",
+            "detail",
+            "hosts",
+            "models",
+            "probe",
+        )
+        with self.lock:
+            if self.closing:
+                raise ValueError("MultiCodex 正在退出")
+            if write:
+                self.writes += 1
+        try:
+            return self.dispatch(data)
+        finally:
+            if write:
+                with self.lock:
+                    self.writes -= 1
+
+    def dispatch(self, data):
         op = data["op"]
         key = data.get("host", "")
         if op == "hosts":
@@ -329,14 +373,13 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("请求格式无效")
-            if req.get("op") == "shutdown":
-                if any(
-                    c.request({"op": "activity"})
-                    for c in list(self.server.hosts.channels.values())
-                    if c.proc and c.proc.poll() is None
-                ):
-                    raise ValueError("还有任务正在执行，请完成后再退出")
-                threading.Thread(target=self.server.shutdown, daemon=True).start()
+            if req.get("op") == "focus" and hasattr(self.server, "focus"):
+                self.server.focus()
+                value = "MultiCodex"
+            elif req.get("op") == "shutdown":
+                self.server.hosts.prepare_close()
+                close = getattr(self.server, "exit_app", self.server.shutdown)
+                threading.Thread(target=close, daemon=True).start()
                 value = {}
             else:
                 value = self.server.hosts.handle(req)
@@ -350,21 +393,12 @@ def main():
     parser.add_argument("--port", type=int, default=PORT)
     parser.add_argument("--open", action="store_true")
     args = parser.parse_args()
-    url = f"http://127.0.0.1:{args.port}/"
-    try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    except OSError:
-        if args.open:
-            import urllib.request
-
-            with urllib.request.urlopen(url, timeout=3) as r:
-                if b"<title>MultiCodex</title>" in r.read(4096):
-                    webbrowser.open(url)
-                    return
-        raise
-    server.hosts = Hosts()
     if args.open:
-        webbrowser.open(url)
+        from app import desktop
+
+        return desktop(args.port)
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    server.hosts = Hosts()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

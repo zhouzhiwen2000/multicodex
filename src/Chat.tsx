@@ -821,7 +821,7 @@ export default function Chat({
               {usage}%
             </span>
           )}
-          {running && !active && !live.connected && host.kind !== 'windows' ? (
+          {running && !active && !live.connected && (host.kind === 'wsl' || host.kind === 'ssh') ? (
             <button className="blue" onClick={() => action('attach')}>
               连接当前任务
               <ChevronRight size={14} />

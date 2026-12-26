@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 export type Host = {
   id: string
-  kind: 'windows' | 'wsl' | 'ssh'
+  kind: 'windows' | 'local' | 'wsl' | 'ssh'
   name: string
   target: string
   port?: number
@@ -82,6 +82,8 @@ export type Page = {
 }
 export type Model = { name: string; label: string; efforts: string[] }
 export type Prefs = { theme: string; size: number; enter: boolean; showTools: boolean }
+
+export const desktop = new URLSearchParams(location.search).has('desktop')
 
 export async function api<T = any>(op: string, body: object = {}): Promise<T> {
   let res: Response
