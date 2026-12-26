@@ -148,7 +148,7 @@ class Runtime:
                     "clientInfo": {
                         "name": "multicodex",
                         "title": "MultiCodex",
-                        "version": "0.2.1",
+                        "version": "0.2.2",
                     },
                     "capabilities": {"experimentalApi": True},
                 },

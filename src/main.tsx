@@ -43,6 +43,7 @@ import {
   type Prefs,
 } from './api'
 import { Settings } from './Settings'
+import { WindowControls } from './WindowControls'
 import Chat from './Chat'
 import './style.css'
 
@@ -129,6 +130,7 @@ function App() {
           }}
         />
       )}
+      <WindowControls />
       {notice && (
         <div role="status" className="toast" onClick={() => notify('')}>
           {notice}

@@ -99,7 +99,8 @@ class Client:
                 if closed.is_set():
                     return
                 if event == "focus":
-                    window.restore()
+                    if os.name != "nt" or str(window.native.WindowState) == "Minimized":
+                        window.restore()
                     window.show()
                 elif event == "close":
                     window.destroy()
@@ -108,9 +109,38 @@ class Client:
                 closed.wait(1)
 
 
+def check_windows_caption(window):
+    def wait_for(script, expected):
+        for _ in range(60):
+            if window.run_js(script) in (expected, str(expected)):
+                return
+            time.sleep(0.05)
+        raise AssertionError(f"Unexpected desktop state: {script}")
+
+    wait_for("document.querySelectorAll('.window-controls button').length", 3)
+    original = window.width, window.height
+    for _ in range(2):
+        for maximized in (1, 0):
+            window.run_js(
+                "document.querySelector('.window-controls button:nth-child(2)').click()"
+            )
+            wait_for(
+                "document.querySelectorAll('.window-controls[data-maximized=true]').length",
+                maximized,
+            )
+        time.sleep(0.2)
+        restored = window.width, window.height
+        if original != restored:
+            raise AssertionError(
+                f"Window size changed on restore: {original} to {restored}"
+            )
+
+
 def smoke_check(window, passed):
     # Run exclusively with the disposable profile created by --smoke-test.
     try:
+        if os.name == "nt":
+            check_windows_caption(window)
         # GTK passes a character count to a byte-counted JavaScript API.
         field = "textarea[aria-label]"
         for _ in range(80):
@@ -155,6 +185,10 @@ def desktop(port=server.PORT, smoke=False):
         text_select=True,
         zoomable=True,
     )
+    if os.name == "nt":
+        import windows_frame
+
+        windows_frame.install(window)
     closed = threading.Event()
     threading.Thread(target=client.listen, args=(window, closed), daemon=True).start()
     passed = threading.Event()
