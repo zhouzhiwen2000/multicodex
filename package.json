@@ -1,6 +1,6 @@
 {
   "name": "multicodex",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -8,7 +8,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "python app.py",
     "start:web": "python server.py",
-    "test": "node --test tests/slash.test.mjs && py -3.13 -B -m unittest discover -s tests",
+    "test": "node --test tests/*.test.mjs && py -3.13 -B -m unittest discover -s tests",
     "test:native": "py -3.13 -B tests/native_flow.py",
     "format": "prettier --write src index.html vite.config.ts tsconfig.json"
   },

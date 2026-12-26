@@ -1,5 +1,6 @@
 import base64
 import io
+import json
 import os
 import sqlite3
 import tempfile
@@ -198,6 +199,39 @@ class Controls(unittest.TestCase):
             dict(method="turn/completed", params=dict(threadId="t", turn={"id": "a"}))
         )
         self.assertEqual(c.snapshot("t")["prompts"], [])
+
+    def test_async_reply_pairs_each_question_once(self):
+        c = runtime.Runtime()
+        c.call = Mock()
+        c.active["t"] = "turn"
+        c.event(
+            dict(
+                method="item/completed",
+                params=dict(
+                    threadId="t",
+                    turnId="turn",
+                    item={
+                        "id": "call",
+                        "type": "agentMessage",
+                        "questions": [{"title": "Which OS?"}, {"title": "Continue?"}],
+                    },
+                ),
+            )
+        )
+        prompt = c.snapshot("t")["prompts"][0]
+        self.assertEqual(prompt["call"], "call")
+        c.answer(
+            "t",
+            dict(key=prompt["key"], choice="accept", answers={"1": "Yes", "0": "Linux"}),
+        )
+        method, data = c.call.call_args.args
+        self.assertEqual(method, "turn/steer")
+        self.assertEqual(data["expectedTurnId"], "turn")
+        replies = json.loads(data["input"][0]["text"].splitlines()[1])
+        self.assertEqual(
+            [(q["question"], q["answer"]) for q in replies],
+            [("Which OS?", "Linux"), ("Continue?", "Yes")],
+        )
 
     def test_tool_approval_is_never_implicit(self):
         c = runtime.Runtime()

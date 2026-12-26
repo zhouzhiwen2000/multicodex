@@ -40,7 +40,7 @@ npm run test:native
 
 源码运行使用 Node.js 24 和 Python 3.13。Windows 和 macOS 在已激活的 Python 虚拟环境中安装 `python -m pip install -r desktop/requirements.txt`，执行上面的前端构建，再用 `python desktop/build.py` 打包。Windows 也可双击 `Start MultiCodex.cmd`，它优先打开本机已安装的版本。Linux 在构建前端后运行 `bash desktop/build-linux.sh`。产物位于 `.build/packages`。
 
-Windows 的 `npm test` 和 `npm run test:native` 通过 Python 启动器运行。其他平台分别使用 `node --test tests/slash.test.mjs`、`python3 -B -m unittest discover -s tests` 和 `python3 -B tests/native_flow.py`。原生集成测试使用临时 Codex 目录、独立工作目录和本机模拟 Responses 服务，覆盖提问、流式回答、续聊、目标管理、分支、停止和归档。打包后的应用支持 `--smoke-test`，它使用临时配置启动窗口并检查斜杠菜单。构建产物、测试临时目录、会话数据与凭据不提交。
+Windows 的 `npm test` 和 `npm run test:native` 通过 Python 启动器运行。其他平台分别使用 `node --test tests/*.test.mjs`、`python3 -B -m unittest discover -s tests` 和 `python3 -B tests/native_flow.py`。原生集成测试使用临时 Codex 目录、独立工作目录和本机模拟 Responses 服务，核对模型收到的问答内容，覆盖流式回答、续聊、目标管理、分支、停止和归档。打包后的应用支持 `--smoke-test`，它使用临时配置启动窗口并检查斜杠菜单。构建产物、测试临时目录、会话数据与凭据不提交。
 
 ## 许可证
 

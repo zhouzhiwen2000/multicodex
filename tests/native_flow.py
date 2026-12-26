@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,6 +18,12 @@ class Mock(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        for item in json.loads(body).get("input", []):
+            if (
+                item.get("type") == "function_call_output"
+                and item.get("call_id") == getattr(self.server, "question_id", "")
+            ):
+                self.server.answers = json.loads(item["output"])["answers"]
         if b"input_image" in body:
             self.server.received_image = True
         if getattr(self.server, "hold", False):
@@ -39,6 +46,7 @@ class Mock(BaseHTTPRequestHandler):
         )
         if not getattr(self.server, "asked", False):
             self.server.asked = True
+            self.server.question_id = cid
             item = {
                 "type": "function_call",
                 "name": "request_user_input",
@@ -146,16 +154,32 @@ try:
     until(lambda: c.snapshot(sid).get("prompts"))
     prompt = c.snapshot(sid)["prompts"][0]
     assert prompt["method"] == "item/tool/requestUserInput"
+    # Exercise the same option submission as the desktop, through to the model input.
+    submit = """
+    import { submittedAnswers } from './src/answers.ts'
+    import { readFileSync } from 'node:fs'
+    const prompt = JSON.parse(readFileSync(0, 'utf8'))
+    const choice = prompt.questions[0].options[0].label
+    console.log(JSON.stringify(submittedAnswers(prompt, 'accept', {q: choice})))
+    """
+    answers = json.loads(
+        subprocess.check_output(
+            ["node", "--input-type=module", "-e", submit],
+            cwd=root,
+            input=json.dumps(prompt).encode(),
+        )
+    )
     c.action(
         "answer",
         sid,
-        {"key": prompt["key"], "choice": "accept", "answers": {"q": "Yes"}},
+        {"key": prompt["key"], "choice": "accept", "answers": answers},
     )
     until(lambda: c.snapshot(sid).get("delta"))
     until(lambda: not c.snapshot(sid).get("turn"))
     assert inventory()
     page = history(sid)
     assert mock.received_image
+    assert mock.answers == {"q": {"answers": ["- Continue?\n- Yes"]}}
     from history import detail
 
     ref = next(image for row in page["rows"] for image in row["images"])

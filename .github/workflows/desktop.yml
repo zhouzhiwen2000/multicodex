@@ -28,7 +28,7 @@ jobs:
           python-version: '3.13'
       - run: npm ci
       - run: npm run build
-      - run: node --test tests/slash.test.mjs
+      - run: node --test tests/*.test.mjs
       - run: python3 -B -m unittest discover -s tests
         if: runner.os != 'Windows'
       - run: python -B -m unittest discover -s tests

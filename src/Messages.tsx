@@ -23,6 +23,7 @@ import {
   CircleAlert,
 } from 'lucide-react'
 import { api, type Prompt, type Row } from './api'
+import { questionAndAnswer, submittedAnswers } from './answers'
 import 'katex/dist/katex.min.css'
 import 'highlight.js/styles/github.css'
 
@@ -273,7 +274,7 @@ export function Approval({
   const respond = async (choice: string) => {
     setBusy(true)
     try {
-      await onAnswer(choice, values)
+      await onAnswer(choice, submittedAnswers(prompt, choice, values))
     } finally {
       setBusy(false)
     }
@@ -365,11 +366,11 @@ function Historical({ r, reply }: { r: Row; reply: (text: string) => void }) {
             {q.title}
             <div>
               {q.options?.map((o) => (
-                <button className="chip" key={o} onClick={() => reply(q.title + '\n' + o)}>
+                <button className="chip" key={o} onClick={() => reply(questionAndAnswer(q.title, o))}>
                   {o}
                 </button>
               ))}
-              <button className="chip" onClick={() => reply(q.title + '\n')}>
+              <button className="chip" onClick={() => reply(questionAndAnswer(q.title, ''))}>
                 <CornerDownRight size={14} />
                 引用回答
               </button>
