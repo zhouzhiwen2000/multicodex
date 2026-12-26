@@ -35,6 +35,7 @@ args = [
 ]
 for path in (
     "dist",
+    "LICENSE",
     "worker.py",
     "runtime.py",
     "wire.py",

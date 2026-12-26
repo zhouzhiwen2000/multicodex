@@ -8,6 +8,7 @@ trap 'if [[ "$stage" == /tmp/multicodex-deb.???????? && -d "$stage" && ! -L "$st
 app="$stage/usr/lib/multicodex"
 mkdir -p "$app/desktop" "$stage"/{DEBIAN,usr/bin,usr/share/applications,usr/share/icons/hicolor/1024x1024/apps}
 chmod 755 "$stage" "$stage/DEBIAN"
+install -Dm644 LICENSE "$stage/usr/share/doc/multicodex/copyright"
 cp -r dist app.py server.py history.py runtime.py worker.py wire.py "$app/"
 chmod -R u=rwX,go=rX "$app"
 cp desktop/icon.png "$app/desktop/"

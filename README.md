@@ -6,7 +6,7 @@ MultiCodex 在独立的桌面窗口中管理本机、WSL 和 SSH Linux 的 Codex
 
 ## 安装桌面版
 
-从私有仓库的 [Desktop 工作流](https://github.com/zhouzhiwen2000/multicodex/actions/workflows/desktop.yml) 下载对应平台的构建产物，解开外层归档。使用前请在每个目标环境中安装并登录 Codex CLI。能使用系统 OpenSSH 的环境可添加 SSH 主机。
+登录 GitHub 后，打开 [Desktop 工作流](https://github.com/zhouzhiwen2000/multicodex/actions/workflows/desktop.yml)，选择一次成功的构建，在 Artifacts 中下载对应平台的文件，解开外层归档。使用前请在每个目标环境中安装并登录 Codex CLI。能使用系统 OpenSSH 的环境可添加 SSH 主机。
 
 - **Windows x64** 解压 `MultiCodex-Windows.zip`，保留同目录的 `_internal`，双击 `MultiCodex.exe`。需要 WebView2 Runtime。Windows 会自动发现已安装的 WSL 发行版。
 - **macOS Apple 芯片** 解压 `MultiCodex-macOS-arm64.zip`，把 `MultiCodex.app` 放进“应用程序”。构建未使用 Apple 开发者证书签名和公证。
@@ -39,3 +39,7 @@ npm run test:native
 源码运行使用 Node.js 24 和 Python 3.13。Windows 和 macOS 在已激活的 Python 虚拟环境中安装 `python -m pip install -r desktop/requirements.txt`，执行上面的前端构建，再用 `python desktop/build.py` 打包。Windows 也可双击 `Start MultiCodex.cmd`，它优先打开本机已安装的版本。Linux 在构建前端后运行 `bash desktop/build-linux.sh`。产物位于 `.build/packages`。
 
 Windows 的 `npm test` 和 `npm run test:native` 通过 Python 启动器运行。其他平台分别使用 `node --test tests/slash.test.mjs`、`python3 -B -m unittest discover -s tests` 和 `python3 -B tests/native_flow.py`。原生集成测试使用临时 Codex 目录、独立工作目录和本机模拟 Responses 服务，覆盖提问、流式回答、续聊、目标管理、分支、停止和归档。打包后的应用支持 `--smoke-test`，它使用临时配置启动窗口并检查斜杠菜单。构建产物、测试临时目录、会话数据与凭据不提交。
+
+## 许可证
+
+MultiCodex 是独立开发的第三方客户端，项目源码采用 [MIT 许可证](LICENSE)。第三方依赖保留各自的许可证。
