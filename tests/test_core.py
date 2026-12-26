@@ -17,7 +17,7 @@ class History(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
+        self.base = Path(temp.name).resolve()
         patcher = patch.object(history, "HOME", self.base)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -230,6 +230,28 @@ class Controls(unittest.TestCase):
         self.assertIn("BatchMode=yes", c)
         self.assertEqual(c[-2], "test@host")
         self.assertNotIn("test@host", c[-1])
+
+    @patch.object(server, "distros", return_value=[])
+    def test_exit_respects_active_tasks_and_writes(self, _distros):
+        with patch.object(server, "CONFIG") as config:
+            config.is_file.return_value = False
+            hosts = server.Hosts()
+        ch = Mock()
+        ch.proc.poll.return_value = None
+        ch.request.return_value = True
+        hosts.channels["local"] = ch
+        with self.assertRaises(ValueError):
+            hosts.prepare_close()
+        self.assertFalse(hosts.closing)
+        ch.request.return_value = False
+        hosts.writes = 1
+        with self.assertRaises(ValueError):
+            hosts.prepare_close()
+        hosts.writes = 0
+        hosts.prepare_close()
+        self.assertTrue(hosts.closing)
+        with self.assertRaises(ValueError):
+            hosts.handle({"op": "send", "host": "local"})
 
     def test_websocket_frames(self):
         for size in (0, 125, 126, 65535, 65536):

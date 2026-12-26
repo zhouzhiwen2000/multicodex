@@ -63,32 +63,24 @@ def activate(port):
 def smoke_check(window, passed):
     # Run exclusively with the disposable profile created by --smoke-test.
     try:
+        # GTK passes a character count to a byte-counted JavaScript API.
+        field = "textarea[aria-label]"
         for _ in range(80):
-            if (
-                str(
-                    window.run_js(
-                        "document.querySelector('textarea[aria-label=消息]') ? 1 : 0"
-                    )
-                )
-                == "1"
-            ):
+            if window.run_js(f"document.querySelector('{field}') ? 1 : 0") in (1, "1"):
                 break
             time.sleep(0.15)
+        else:
+            return
         window.run_js("""(()=>{
-          const el=document.querySelector('textarea[aria-label=消息]')
+          const el=document.querySelector('textarea[aria-label]')
           el.focus()
           Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'/')
           el.dispatchEvent(new Event('input',{bubbles:true}))
         })()""")
         for _ in range(20):
-            if (
-                str(
-                    window.run_js(
-                        "document.querySelectorAll('#cmd-plan,#cmd-goal').length"
-                    )
-                )
-                == "2"
-            ):
+            if window.run_js(
+                "document.querySelectorAll('#cmd-plan,#cmd-goal').length"
+            ) in (2, "2"):
                 passed.set()
                 break
             time.sleep(0.15)
