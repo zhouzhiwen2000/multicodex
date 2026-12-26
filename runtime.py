@@ -1,0 +1,541 @@
+"""Native Codex JSON-RPC client. Started only for explicit user operations."""
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import uuid
+from concurrent.futures import Future, TimeoutError
+from pathlib import Path
+
+import wire
+from history import encode, history, meta, raster, record
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def codex_command():
+    if os.name == "nt":
+        exe = shutil.which("codex.exe")
+        if exe:
+            return [exe]
+        app = Path(os.environ["APPDATA"]) / "npm/node_modules/@openai/codex"
+        if (app / "bin/codex.js").is_file() and shutil.which("node"):
+            return [shutil.which("node"), str(app / "bin/codex.js")]
+    else:
+        path = shutil.which("codex")
+        if path:
+            return [path]
+    raise ValueError("没有找到 Codex CLI，请在这个环境安装并登录 Codex")
+
+
+def rpc_answer(method, params, choice, answers):
+    if method == "item/tool/requestUserInput":
+        if choice == "cancel":
+            return {"answers": {}}
+        result = {}
+        for q in params["questions"]:
+            answer = answers.get(q["id"])
+            if not isinstance(answer, str) or not answer.strip():
+                raise ValueError("请完成每个问题")
+            result[q["id"]] = {"answers": [answer]}
+        return {"answers": result}
+    if choice not in ("accept", "decline", "cancel"):
+        raise ValueError("无效的确认选项")
+    if method == "item/permissions/requestApproval":
+        return {
+            "permissions": params.get("permissions", {}) if choice == "accept" else {},
+            "scope": "turn",
+        }
+    if method in (
+        "item/commandExecution/requestApproval",
+        "item/fileChange/requestApproval",
+    ):
+        return {"decision": choice}
+    raise ValueError("当前客户端不支持这种请求")
+
+
+class Runtime:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.proc = None
+        self.pending = {}
+        self.requests = {}
+        self.active = {}
+        self.live = {}
+        self.attached = {}
+        self.async_questions = {}
+        self.shared = False
+
+    def write(self, msg):
+        with self.lock:
+            if not self.proc or self.proc.poll() is not None:
+                raise ValueError("Codex 连接已关闭，请确认原会话状态")
+            data = encode(msg).encode()
+            self.proc.stdin.write(wire.frame(data) if self.shared else data + b"\n")
+            self.proc.stdin.flush()
+
+    def call(self, method, params):
+        key = str(uuid.uuid4())
+        future = Future()
+        with self.lock:
+            self.pending[key] = future
+        try:
+            self.write(dict(id=key, method=method, params=params))
+            return future.result(timeout=10 if method == "initialize" else 45)
+        except TimeoutError:
+            raise ValueError(
+                "请求超时，执行结果未知。请查看会话后再操作，不会自动重发。"
+            )
+        finally:
+            with self.lock:
+                self.pending.pop(key, None)
+
+    def ensure(self):
+        if self.proc and self.proc.poll() is None:
+            return
+        cmd = codex_command()
+        env = os.environ.copy()
+        for key in (
+            "CODEX_CLI_PATH",
+            "CODEX_APP_SERVER_WS_URL",
+            "CODEX_APP_RUNTIME_CLI_PATH",
+            "CODEX_THREAD_ID",
+        ):
+            env.pop(key, None)
+        try:
+            status = subprocess.run(
+                cmd + ["app-server", "daemon", "version"],
+                capture_output=True,
+                env=env,
+                timeout=6,
+                creationflags=NO_WINDOW,
+            )
+            self.shared = (
+                status.returncode == 0
+                and json.loads(status.stdout).get("status") == "running"
+            )
+        except (ValueError, subprocess.TimeoutExpired):
+            self.shared = False
+        args = ["proxy"] if self.shared else ["--listen", "stdio://"]
+        p = subprocess.Popen(
+            cmd + ["app-server"] + args,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            cwd=str(Path.home()),
+            creationflags=NO_WINDOW,
+        )
+        self.proc = p
+        if self.shared:
+            timer = threading.Timer(8, p.terminate)
+            timer.start()
+            try:
+                wire.handshake(p)
+            except Exception:
+                self.close()
+                raise
+            finally:
+                timer.cancel()
+        threading.Thread(target=self.listen, args=(p,), daemon=True).start()
+        try:
+            self.call(
+                "initialize",
+                {
+                    "clientInfo": {
+                        "name": "multicodex",
+                        "title": "MultiCodex",
+                        "version": "0.1.0",
+                    },
+                    "capabilities": {"experimentalApi": True},
+                },
+            )
+            self.write({"method": "initialized", "params": {}})
+        except Exception:
+            self.close()
+            raise
+
+    def listen(self, p):
+        try:
+
+            def pong(data):
+                with self.lock:
+                    p.stdin.write(wire.frame(data, 10))
+                    p.stdin.flush()
+
+            for line in wire.messages(p.stdout, pong) if self.shared else p.stdout:
+                try:
+                    obj = json.loads(line)
+                    with self.lock:
+                        if p is not self.proc:
+                            return
+                        self.event(obj)
+                except (KeyError, TypeError, AttributeError, ValueError):
+                    continue
+        finally:
+            with self.lock:
+                if p is self.proc:
+                    self.disconnect()
+
+    def disconnect(self):
+        self.proc = None
+        for f in self.pending.values():
+            if not f.done():
+                f.set_exception(ValueError("Codex 已断开，操作不会自动重试"))
+        for sid in self.active:
+            self.live[sid] = {"error": "Codex 连接中断，请在原客户端核对进度"}
+        self.requests.clear()
+        self.async_questions.clear()
+        self.active.clear()
+        self.attached.clear()
+
+    def close(self):
+        with self.lock:
+            p = self.proc
+            self.disconnect()
+        if p:
+            try:
+                p.stdin.close()
+                p.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                p.terminate()
+
+    def event(self, obj):
+        method = obj.get("method")
+        key = obj.get("id")
+        if not method:
+            f = self.pending.get(key)
+            if f and not f.done():
+                if "error" in obj:
+                    f.set_exception(
+                        ValueError(
+                            str(obj["error"].get("message", "Codex 拒绝了请求"))[:500]
+                        )
+                    )
+                else:
+                    f.set_result(obj.get("result") or {})
+            return
+        p = obj.get("params") or {}
+        sid = p.get("threadId") or p.get("conversationId")
+        if key is not None:
+            if (
+                method
+                in (
+                    "item/tool/requestUserInput",
+                    "item/commandExecution/requestApproval",
+                    "item/fileChange/requestApproval",
+                    "item/permissions/requestApproval",
+                )
+                and sid
+            ):
+                self.requests[str(uuid.uuid4())] = (key, sid, method, p)
+            else:
+                self.write(
+                    {
+                        "id": key,
+                        "error": {
+                            "code": -32601,
+                            "message": "Unsupported client request",
+                        },
+                    }
+                )
+            return
+        if method == "serverRequest/resolved":
+            self.requests = {
+                k: v for k, v in self.requests.items() if v[0] != p.get("requestId")
+            }
+            return
+        if not sid:
+            return
+        live = self.live.setdefault(sid, {})
+        if method == "turn/started":
+            self.async_questions.pop(sid, None)
+            self.active[sid] = p["turn"]["id"]
+            live.clear()
+        elif method == "turn/completed":
+            turn = p["turn"]
+            if self.active.get(sid) not in (None, turn["id"]):
+                return
+            self.active.pop(sid, None)
+            self.async_questions.pop(sid, None)
+            self.requests = {k: v for k, v in self.requests.items() if v[1] != sid}
+            live.clear()
+            if turn.get("error"):
+                live["error"] = turn["error"].get("message", "执行失败")[:480]
+        elif method == "item/agentMessage/delta":
+            if live.get("item") != p.get("itemId"):
+                live.update(item=p.get("itemId"), delta="")
+            live["delta"] = live.get("delta", "") + p.get("delta", "")
+        elif method == "item/started":
+            i = p["item"]
+            live["activity"] = {
+                "commandExecution": "正在运行命令",
+                "fileChange": "正在修改文件",
+                "webSearch": "正在搜索",
+                "mcpToolCall": "正在使用工具",
+                "reasoning": "正在思考",
+                "imageGeneration": "正在生成图片",
+            }.get(i["type"], "")
+        elif method == "item/completed":
+            live["activity"] = ""
+            item = p.get("item", {})
+            if item.get("type") == "userMessage":
+                self.async_questions.pop(sid, None)
+            if item.get("type") == "agentMessage":
+                live.pop("delta", None)
+                # Only questions received on this live subscription are actionable.
+                if (
+                    item.get("questions")
+                    and p.get("turnId")
+                    and p["turnId"] == self.active.get(sid)
+                ):
+                    self.async_questions[sid] = dict(
+                        key=str(uuid.uuid4()),
+                        turn=p["turnId"],
+                        call=item["id"],
+                        questions=[
+                            dict(
+                                id=str(i),
+                                question=q["title"],
+                                options=[{"label": v} for v in q.get("options") or []],
+                            )
+                            for i, q in enumerate(item["questions"])
+                        ],
+                    )
+        elif method == "turn/plan/updated":
+            live["plan"] = p.get("plan", [])
+        elif method == "thread/tokenUsage/updated":
+            usage = p.get("tokenUsage") or {}
+            live["usage"] = [
+                usage.get("last", {}).get("totalTokens"),
+                usage.get("modelContextWindow"),
+            ]
+
+    def snapshot(self, sid):
+        with self.lock:
+            prompts = []
+            for key, (_, owner, method, p) in self.requests.items():
+                if owner == sid:
+                    prompts.append(
+                        dict(
+                            key=key,
+                            method=method,
+                            questions=p.get("questions", []),
+                            info={
+                                k: p[k]
+                                for k in (
+                                    "reason",
+                                    "command",
+                                    "cwd",
+                                    "grantRoot",
+                                    "permissions",
+                                    "additionalPermissions",
+                                    "networkApprovalContext",
+                                )
+                                if p.get(k)
+                            },
+                        )
+                    )
+            if not prompts and sid in self.async_questions:
+                q = self.async_questions[sid]
+                prompts.append(
+                    dict(
+                        key=q["key"],
+                        call=q["call"],
+                        method="item/tool/requestUserInput",
+                        questions=q["questions"],
+                        info={},
+                    )
+                )
+            return dict(
+                **self.live.get(sid, {}),
+                turn=self.active.get(sid),
+                prompts=prompts,
+                connected=sid in self.attached,
+                shared=self.shared,
+            )
+
+    def answer(self, sid, data):
+        with self.lock:
+            prompt = self.async_questions.get(sid)
+            if (
+                prompt
+                and prompt["key"] == data["key"]
+                and prompt["turn"] == self.active.get(sid)
+            ):
+                if data["choice"] == "cancel":
+                    self.async_questions.pop(sid)
+                    return {}
+                replies = []
+                for i, q in enumerate(prompt["questions"]):
+                    answer = data["answers"].get(q["id"], "")
+                    if not answer.strip():
+                        raise ValueError("请完成每个问题")
+                    replies.append(
+                        dict(
+                            questionItemId=encode(
+                                ["request_user_input_async", prompt["call"], i]
+                            ),
+                            question=q["question"],
+                            answer=answer,
+                        )
+                    )
+                self.async_questions.pop(sid)
+            else:
+                prompt = None
+        if prompt:
+            body = (
+                "<send_user_message_question_reply>\n"
+                + encode(replies)
+                + "\n</send_user_message_question_reply>"
+            )
+            self.call(
+                "turn/steer",
+                dict(
+                    threadId=sid,
+                    expectedTurnId=prompt["turn"],
+                    input=[dict(type="text", text=body, text_elements=[])],
+                ),
+            )
+            return {}
+        with self.lock:
+            k = data["key"]
+            if k not in self.requests or self.requests[k][1] != sid:
+                raise ValueError("问题已关闭或已由其他客户端回答")
+            key, _, method, p = self.requests[k]
+            result = rpc_answer(method, p, data["choice"], data.get("answers", {}))
+            self.write({"id": key, "result": result})
+            del self.requests[k]
+        return {}
+
+    def remember(self, res):
+        t = res["thread"]
+        sid = t["id"]
+        self.attached[sid] = res.get("model")
+        return meta(
+            dict(
+                id=sid,
+                cwd=t.get("cwd"),
+                name=t.get("name"),
+                title=t.get("preview"),
+                updated_at=t.get("updatedAt"),
+                model=res.get("model"),
+            )
+        )
+
+    def attach(self, sid):
+        if sid in self.attached:
+            return
+        r = record(sid)
+        if r.get("archived"):
+            raise ValueError("请先取消归档")
+        self.ensure()
+        if history(sid).get("running") and not self.shared:
+            raise ValueError("原客户端可能仍在执行任务，请等它结束，或从此会话创建分支")
+        res = self.call("thread/resume", {"threadId": sid, "excludeTurns": True})
+        t = res["thread"]
+        if t["id"] != sid or (
+            r.get("model_provider") and t.get("modelProvider") != r["model_provider"]
+        ):
+            raise ValueError("恢复后的会话或提供商不一致，已取消发送")
+        if t.get("canAcceptDirectInput") is False:
+            raise ValueError("原客户端暂不允许直接输入")
+        self.remember(res)
+
+    def action(self, op, sid, data):
+        if op == "answer":
+            return self.answer(sid, data)
+        if op == "interrupt":
+            with self.lock:
+                turn = self.active.get(sid)
+            if not turn or turn != data.get("turn"):
+                raise ValueError("任务状态已改变")
+            self.call("turn/interrupt", {"threadId": sid, "turnId": turn})
+            return {}
+        if op == "models":
+            self.ensure()
+            models = self.call("model/list", {"limit": 100}).get("data", [])
+            return [
+                dict(
+                    name=m["model"],
+                    label=m.get("displayName"),
+                    efforts=[
+                        e["reasoningEffort"]
+                        for e in m.get("supportedReasoningEfforts", [])
+                    ],
+                )
+                for m in models
+            ]
+        if op in ("rename", "archive", "unarchive", "fork"):
+            record(sid)
+            self.ensure()
+            if sid in self.active or (op == "archive" and history(sid).get("running")):
+                raise ValueError("任务正在执行，请等待完成")
+            args = {"threadId": sid}
+            if op == "rename":
+                args["name"] = data["name"].strip()[:160]
+                if not args["name"]:
+                    raise ValueError("名称不能为空")
+            if op == "fork":
+                args["excludeTurns"] = True
+            res = self.call("thread/" + ("name/set" if op == "rename" else op), args)
+            if op == "fork":
+                return self.remember(res)
+            if op == "archive":
+                self.attached.pop(sid, None)
+            return {}
+        if op == "attach":
+            self.attach(sid)
+            return {}
+        if op not in ("send", "steer", "compact"):
+            raise ValueError("未知操作")
+        text = data.get("text", "").strip()
+        inputs = [{"type": "text", "text": text, "text_elements": []}] if text else []
+        for image in data.get("images", []):
+            raw = image.split(",", 1)[1]
+            mime, _ = raster(raw)
+            inputs.append({"type": "image", "url": f"data:{mime};base64,{raw}"})
+        if op != "compact" and not inputs:
+            raise ValueError("请先输入消息")
+        new = None
+        if not sid and op == "send":
+            cwd = Path(data.get("cwd") or Path.home()).expanduser()
+            if not cwd.is_absolute() or not cwd.is_dir():
+                raise ValueError("项目文件夹不存在，请使用目标环境的绝对路径")
+            self.ensure()
+            new = self.remember(self.call("thread/start", {"cwd": str(cwd)}))
+            sid = new["id"]
+        else:
+            self.attach(sid)
+        args = {"threadId": sid}
+        if op == "compact":
+            self.call("thread/compact/start", args)
+            return {}
+        args["input"] = inputs
+        if op == "steer":
+            if not self.active.get(sid) or data.get("turn") != self.active.get(sid):
+                raise ValueError("原任务已结束，请重新确认消息")
+            self.call("turn/steer", dict(args, expectedTurnId=data["turn"]))
+        else:
+            if self.active.get(sid):
+                raise ValueError("已有任务正在运行")
+            for k in ("model", "effort"):
+                if data.get(k):
+                    args[k] = data[k]
+            if data.get("mode") in ("plan", "default"):
+                model = args.get("model") or self.attached[sid]
+                if model:
+                    args["collaborationMode"] = {
+                        "mode": data["mode"],
+                        "settings": {
+                            "model": model,
+                            "reasoning_effort": args.get("effort"),
+                            "developer_instructions": None,
+                        },
+                    }
+            res = self.call("turn/start", args)
+            if res["turn"]["status"] == "failed":
+                raise ValueError("Codex 启动任务失败")
+        return {"new": new}

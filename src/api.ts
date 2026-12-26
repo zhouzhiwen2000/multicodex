@@ -1,0 +1,143 @@
+import { useState } from 'react'
+
+export type Host = {
+  id: string
+  kind: 'windows' | 'wsl' | 'ssh'
+  name: string
+  target: string
+  port?: number
+}
+export type Thread = {
+  id: string
+  title: string
+  cwd: string
+  project: string
+  updated: number
+  archived?: boolean
+  model?: string
+  branch?: string
+  effort?: string
+  pinned?: boolean
+  source?: string
+}
+export type Inventory = {
+  items: Thread[]
+  busy: string[]
+  waiting: string[]
+  home: string
+  cli: boolean
+}
+export type Question = {
+  id: string
+  header?: string
+  question: string
+  options?: { label: string; description?: string }[]
+  isSecret?: boolean
+}
+export type Prompt = {
+  key: string
+  method: string
+  questions: Question[]
+  info: Record<string, unknown>
+  call?: string
+}
+export type Row = {
+  key: string
+  role: 'user' | 'assistant' | 'tool' | 'notice' | 'image' | 'state'
+  text: string
+  time?: string | number
+  images: string[]
+  detail?: string
+  tool?: string
+  status?: string
+  phase?: string
+  questions?: { title: string; options?: string[] }[]
+  call?: string
+  duration?: number
+}
+export type Live = {
+  connected?: boolean
+  turn?: string
+  prompts?: Prompt[]
+  activity?: string
+  delta?: string
+  error?: string
+  usage?: number[]
+  plan?: { step: string; status: string }[]
+}
+export type Page = {
+  rows: Row[]
+  before: number
+  revision: string
+  same?: boolean
+  live: Live
+  running?: boolean
+}
+export type Model = { name: string; label: string; efforts: string[] }
+export type Prefs = { theme: string; size: number; enter: boolean; showTools: boolean }
+
+export async function api<T = any>(op: string, body: object = {}): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch('/api', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-MultiCodex': '1' },
+      body: JSON.stringify({ op, ...body }),
+    })
+  } catch {
+    throw new Error('本机服务已断开，请重新启动 MultiCodex。')
+  }
+  const data = await res.json()
+  if (!res.ok) throw new Error(data.error || '请求失败')
+  return data.result
+}
+
+export function saved<T>(key: string, fallback: T): T {
+  try {
+    return JSON.parse(localStorage.getItem('multi:' + key) ?? 'null') ?? fallback
+  } catch {
+    return fallback
+  }
+}
+export function save(key: string, value: unknown) {
+  try {
+    localStorage.setItem('multi:' + key, JSON.stringify(value))
+  } catch {
+    /* Storage disabled. */
+  }
+}
+export function useSaved<T>(key: string, fallback: T): [T, (v: T) => void] {
+  const [v, set] = useState<T>(() => saved(key, fallback))
+  return [
+    v,
+    (value: T) => {
+      set(value)
+      save(key, value)
+    },
+  ]
+}
+export const timeLabel = (n: number) => {
+  const then = new Date(n * 1000),
+    now = new Date()
+  const days = Math.floor(
+    (+new Date(now.getFullYear(), now.getMonth(), now.getDate()) -
+      +new Date(then.getFullYear(), then.getMonth(), then.getDate())) /
+      86400000,
+  )
+  return days === 0
+    ? then.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+    : days === 1
+      ? '昨天'
+      : then.getMonth() + 1 + '/' + then.getDate()
+}
+export const projectName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd || '无项目'
+export function fileData(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type) || file.size > 16 * 1024 * 1024)
+      return reject(new Error('请选择 16 MB 以内的 PNG、JPEG、GIF 或 WebP 图片'))
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('图片读取失败'))
+    reader.readAsDataURL(file)
+  })
+}

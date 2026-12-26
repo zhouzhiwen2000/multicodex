@@ -1,0 +1,193 @@
+"""Integration check: real CLI, disposable home and loopback-only Responses fixture."""
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+class Mock(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if b"input_image" in body:
+            self.server.received_image = True
+        if getattr(self.server, "hold", False):
+            self.server.arrived.set()
+            self.server.release.wait(timeout=8)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+
+        def event(kind, **values):
+            v = json.dumps(dict(type=kind, **values)) + "\n\n"
+            self.wfile.write(("event: " + kind + "\ndata: " + v).encode())
+            self.wfile.flush()
+
+        cid = "msg_" + uuid.uuid4().hex
+        event(
+            "response.created",
+            response={"id": cid, "status": "in_progress", "output": []},
+        )
+        if not getattr(self.server, "asked", False):
+            self.server.asked = True
+            item = {
+                "type": "function_call",
+                "name": "request_user_input",
+                "call_id": cid,
+                "arguments": json.dumps(
+                    {
+                        "questions": [
+                            {
+                                "id": "q",
+                                "header": "Test",
+                                "question": "Continue?",
+                                "options": [
+                                    {"label": "Yes", "description": "ok"},
+                                    {"label": "No", "description": "skip"},
+                                ],
+                            }
+                        ]
+                    }
+                ),
+            }
+            event("response.output_item.added", output_index=0, item=item)
+            event("response.output_item.done", output_index=0, item=item)
+            event(
+                "response.completed",
+                response={"id": cid, "status": "completed", "output": [item]},
+            )
+            return
+        item = {"type": "message", "id": cid, "role": "assistant", "content": []}
+        event("response.output_item.added", output_index=0, item=item)
+        event(
+            "response.output_text.delta",
+            item_id=cid,
+            output_index=0,
+            content_index=0,
+            delta="MultiCodex fixture",
+        )
+        time.sleep(0.5)
+        item.update(
+            content=[
+                {"type": "output_text", "text": "MultiCodex fixture", "annotations": []}
+            ],
+            status="completed",
+        )
+        event("response.output_item.done", output_index=0, item=item)
+        event(
+            "response.completed",
+            response={
+                "id": cid,
+                "status": "completed",
+                "output": [item],
+                "usage": {"input_tokens": 5, "output_tokens": 5, "total_tokens": 10},
+            },
+        )
+
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+mock = ThreadingHTTPServer(("127.0.0.1", 0), Mock)
+threading.Thread(target=mock.serve_forever, daemon=True).start()
+(root / ".tmp").mkdir(exist_ok=True)
+t = tempfile.TemporaryDirectory(dir=root / ".tmp", ignore_cleanup_errors=True)
+dir = Path(t.name)
+home = dir / "home"
+home.mkdir()
+work = dir / "work"
+work.mkdir()
+os.environ["CODEX_HOME"] = str(home)
+for k in list(os.environ):
+    if k.startswith(("OPENAI", "CODEX_")) and k != "CODEX_HOME":
+        os.environ.pop(k)
+(home / "config.toml").write_text(f"""model_provider = "fixture"
+model = "gpt-5.4"
+approval_policy = "on-request"
+sandbox_mode = "read-only"
+[model_providers.fixture]
+name = "fixture"
+base_url = "http://127.0.0.1:{mock.server_port}/v1"
+wire_api = "responses"
+requires_openai_auth = false
+[analytics]
+enabled = false
+""")
+from history import history, inventory
+from runtime import Runtime
+
+
+def until(check):
+    end = time.monotonic() + 12
+    while time.monotonic() < end:
+        if check():
+            return
+        time.sleep(0.05)
+    raise AssertionError("Expected CLI event did not arrive")
+
+
+c = Runtime()
+mock.arrived = threading.Event()
+mock.release = threading.Event()
+try:
+    png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR4nO3NsQkAAAgDsJ7v1/YKByGQPcnsLYFAIBAIBAKBQPAlKPuJHFtkK2e7AAAAAElFTkSuQmCC"
+    r = c.action(
+        "send", "", dict(cwd=str(work), text="offline test", mode="plan", images=[png])
+    )
+    sid = r["new"]["id"]
+    until(lambda: c.snapshot(sid).get("prompts"))
+    prompt = c.snapshot(sid)["prompts"][0]
+    assert prompt["method"] == "item/tool/requestUserInput"
+    c.action(
+        "answer",
+        sid,
+        {"key": prompt["key"], "choice": "accept", "answers": {"q": "Yes"}},
+    )
+    until(lambda: c.snapshot(sid).get("delta"))
+    until(lambda: not c.snapshot(sid).get("turn"))
+    assert inventory()
+    page = history(sid)
+    assert mock.received_image
+    from history import detail
+
+    ref = next(image for row in page["rows"] for image in row["images"])
+    assert detail(sid, ref)["mime"] == "image/png"
+    assert any(row["text"] == "MultiCodex fixture" for row in page["rows"])
+    assert not page["running"]
+    c.action("rename", sid, dict(name="fixture title"))
+    until(lambda: inventory()[0]["title"] == "fixture title")
+    c.close()
+    c = Runtime()
+    c.action("attach", sid, {})
+    assert c.action("fork", sid, {})["id"] != sid
+    mock.hold = True
+    c.action("send", sid, dict(text="wait", mode="default"))
+    until(mock.arrived.is_set)
+    turn = c.snapshot(sid)["turn"]
+    assert turn
+    c.action("steer", sid, dict(turn=turn, text="follow-up"))
+    c.action("interrupt", sid, dict(turn=turn))
+    until(lambda: not c.snapshot(sid).get("turn"))
+    mock.release.set()
+    until(lambda: not history(sid)["running"])
+    c.action("archive", sid, {})
+    until(lambda: any(x["id"] == sid and x["archived"] for x in inventory()))
+    c.action("unarchive", sid, {})
+    until(lambda: any(x["id"] == sid and not x["archived"] for x in inventory()))
+    print(
+        "Passed: native start, image, question, reply, stream, rename, resume, fork, steer, interrupt, archive, restore"
+    )
+finally:
+    mock.release.set()
+    c.close()
+    mock.shutdown()
+    mock.server_close()
+    t.cleanup()

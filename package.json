@@ -1,0 +1,33 @@
+{
+  "name": "multicodex",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vite build",
+    "start": "py -3.13 -B server.py",
+    "test": "py -3.13 -B -m unittest discover -s tests",
+    "test:native": "py -3.13 -B tests/native_flow.py",
+    "format": "prettier --write src index.html vite.config.ts tsconfig.json"
+  },
+  "dependencies": {
+    "highlight.js": "^11.13.0",
+    "katex": "^0.19.2",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "rehype-highlight": "^7.0.2",
+    "rehype-katex": "^7.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-math": "^6.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

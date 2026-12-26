@@ -12,4 +12,8 @@ coverage/
 *.key
 *.local
 .playwright/
+.playwright-cli/
+output/playwright/
 .DS_Store
+__pycache__/
+*.pyc
