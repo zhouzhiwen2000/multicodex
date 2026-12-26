@@ -14,7 +14,16 @@ def dispatch(data):
     op = data["op"]
     sid = data.get("sid")
     if op == "activity":
-        return bool(runtime.active or runtime.requests)
+        with runtime.lock:
+            return bool(
+                runtime.active
+                or runtime.requests
+                or runtime.async_questions
+                or any(
+                    sid in runtime.attached and goal and goal.get("status") == "active"
+                    for sid, goal in runtime.goals.items()
+                )
+            )
     if op == "list":
         try:
             codex_command()

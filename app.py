@@ -4,11 +4,13 @@ import argparse
 import http.client
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
 import time
-from http.server import ThreadingHTTPServer
+import uuid
+from contextlib import suppress
 from pathlib import Path
 
 import server
@@ -37,27 +39,73 @@ def environment():
         os.environ["PATH"] = os.pathsep.join(paths)
 
 
-def activate(port):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
-    try:
-        connection.request(
-            "POST",
-            "/api",
-            b'{"op":"focus"}',
-            {
-                "Origin": f"http://127.0.0.1:{port}",
-                "X-MultiCodex": "1",
-                "Content-Type": "application/json",
-            },
+class Client:
+    def __init__(self, port):
+        self.port = port
+        self.owner = uuid.uuid4().hex
+
+    def request(self, action):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            connection.request(
+                "POST",
+                "/api",
+                json.dumps(dict(op="window", action=action, owner=self.owner)),
+                {
+                    "Origin": f"http://127.0.0.1:{self.port}",
+                    "X-MultiCodex": "1",
+                    "Content-Type": "application/json",
+                },
+            )
+            resp = connection.getresponse()
+            if resp.status != 200:
+                raise OSError(f"端口 {self.port} 未运行兼容的 MultiCodex 后台服务")
+            return json.loads(resp.read(512))["result"]
+        finally:
+            connection.close()
+
+    def open(self):
+        try:
+            return self.request("open")
+        except ConnectionRefusedError:
+            pass
+        # The service outlives the window. It has no inherited console or pipes.
+        command = [sys.executable]
+        if not getattr(sys, "frozen", False):
+            command += ["-B", str(Path(__file__).resolve())]
+        service = subprocess.Popen(
+            [*command, "--service", "--port", str(self.port)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=server.NO_WINDOW,
+            start_new_session=os.name != "nt",
+            cwd=str(Path.home()),
+            env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
         )
-        resp = connection.getresponse()
-        if (
-            resp.status != 200
-            or json.loads(resp.read(256)).get("result") != "MultiCodex"
-        ):
-            raise OSError(f"本机端口 {port} 已被占用，请先退出旧版服务。")
-    finally:
-        connection.close()
+        for _ in range(70):
+            time.sleep(0.1)
+            try:
+                return self.request("open")
+            except ConnectionRefusedError:
+                if service.poll() is not None:
+                    break
+        raise OSError("无法启动 MultiCodex 后台服务")
+
+    def listen(self, window, closed):
+        while not closed.is_set():
+            try:
+                event = self.request("wait")
+                if closed.is_set():
+                    return
+                if event == "focus":
+                    window.restore()
+                    window.show()
+                elif event == "close":
+                    window.destroy()
+                    return
+            except (OSError, http.client.HTTPException):
+                closed.wait(1)
 
 
 def smoke_check(window, passed):
@@ -94,54 +142,24 @@ def desktop(port=server.PORT, smoke=False):
     environment()
     profile = server.CONFIG.parent / "webview"
     profile.mkdir(parents=True, exist_ok=True)
-    try:
-        api = ThreadingHTTPServer(("127.0.0.1", port), server.Handler)
-    except OSError:
-        activate(port)
+    client = Client(port)
+    if not client.open():
         return
-    api.hosts = server.Hosts()
     webview.settings["ALLOW_FILE_URLS"] = False
     window = webview.create_window(
         "MultiCodex",
-        f"http://127.0.0.1:{api.server_port}/?desktop",
+        f"http://127.0.0.1:{port}/?desktop",
         width=1230,
         height=820,
         min_size=(420, 450),
         text_select=True,
         zoomable=True,
     )
-    checking = threading.Lock()
-
-    def verify_close():
-        try:
-            api.hosts.prepare_close()
-        except ValueError:
-            window.run_js("window.dispatchEvent(new Event('close-blocked'))")
-        else:
-            window.destroy()
-        finally:
-            checking.release()
-
-    def closing():
-        # Never wait on an SSH process on the GUI thread.
-        if api.hosts.closing:
-            return True
-        if checking.acquire(blocking=False):
-            threading.Thread(target=verify_close, daemon=True).start()
-        return False
-
-    def focus():
-        window.restore()
-        window.show()
-
-    api.focus = focus
-    api.exit_app = window.destroy
-    window.events.closing += closing
+    closed = threading.Event()
+    threading.Thread(target=client.listen, args=(window, closed), daemon=True).start()
     passed = threading.Event()
     if smoke:
         window.events.loaded += lambda: smoke_check(window, passed)
-    service = threading.Thread(target=api.serve_forever, daemon=True)
-    service.start()
     try:
         gui = (
             "edgechromium"
@@ -157,10 +175,9 @@ def desktop(port=server.PORT, smoke=False):
             icon=str(server.ROOT / "desktop/icon.png") if gui == "gtk" else None,
         )
     finally:
-        api.shutdown()
-        service.join()
-        api.server_close()
-        api.hosts.close()
+        closed.set()
+        with suppress(OSError, http.client.HTTPException):
+            client.request("release")
     if smoke and not passed.is_set():
         raise SystemExit(2)
 
@@ -169,19 +186,29 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--local-worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument("--service", action="store_true")
+    parser.add_argument("--port", type=int, default=server.PORT)
     args = parser.parse_args()
     if args.local_worker:
         import worker
 
         worker.run()
+    elif args.service:
+        environment()
+        server.serve(args.port)
     elif args.smoke_test:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as root:
             os.environ["CODEX_HOME"] = root
             server.CONFIG = Path(root) / "hosts.json"
             server.distros = lambda: []
-            desktop(0, True)
+            with server.Backend(0) as backend:
+                threading.Thread(target=backend.serve_forever, daemon=True).start()
+                try:
+                    desktop(backend.server_port, True)
+                finally:
+                    backend.shutdown()
     else:
-        desktop()
+        desktop(args.port)
 
 
 if __name__ == "__main__":

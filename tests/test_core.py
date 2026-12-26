@@ -232,6 +232,33 @@ class Controls(unittest.TestCase):
         self.assertNotIn("test@host", c[-1])
 
     @patch.object(server, "distros", return_value=[])
+    def test_window_reopens_without_stopping_the_service(self, _distros):
+        with patch.object(server, "CONFIG") as config:
+            config.is_file.return_value = False
+            backend = server.Backend(0)
+        with backend:
+            with self.assertRaises(OSError):
+                with server.Backend(backend.server_port):
+                    pass
+
+            def event(action, owner="a"):
+                return backend.window.request(dict(action=action, owner=owner))
+
+            backend.hosts.writes = 1
+            self.assertTrue(event("open"))
+            self.assertFalse(event("open", "b"))
+            self.assertEqual(event("wait"), "focus")
+            self.assertTrue(event("close"))
+            self.assertEqual(event("wait"), "close")
+            event("release")
+            self.assertFalse(backend.hosts.closing)
+            self.assertTrue(event("open", "b"))
+            backend.window.expires = 0
+            self.assertTrue(event("open", "c"))
+            self.assertEqual(event("wait", "b"), "close")
+            self.assertEqual(backend.hosts.writes, 1)
+
+    @patch.object(server, "distros", return_value=[])
     def test_exit_respects_active_tasks_and_writes(self, _distros):
         with patch.object(server, "CONFIG") as config:
             config.is_file.return_value = False

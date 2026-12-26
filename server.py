@@ -5,11 +5,14 @@ import base64
 import json
 import mimetypes
 import os
+import queue
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -238,7 +241,9 @@ class Hosts:
                 for c in self.channels.values()
                 if c.proc and c.proc.poll() is None
             ):
-                raise ValueError("还有任务正在执行，请完成后再退出")
+                raise ValueError(
+                    "仍有任务或待回复的提问，可以直接关闭窗口，后台服务将继续运行"
+                )
             self.closing = True
 
     def handle(self, data):
@@ -315,6 +320,48 @@ class Hosts:
             ch.close()
 
 
+class DesktopWindow:
+    """A renewable GUI lease, independent of all Codex work."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.owner = None
+        self.expires = 0
+        self.events = queue.SimpleQueue()
+
+    def request(self, req):
+        action = req["action"]
+        with self.lock:
+            alive = self.owner and time.monotonic() < self.expires
+            if action == "close":
+                if alive:
+                    self.events.put("close")
+                return bool(alive)
+            owner = req["owner"]
+            if action == "open":
+                if alive:
+                    self.events.put("focus")
+                    return False
+                self.owner = owner
+                self.events = queue.SimpleQueue()
+                self.expires = time.monotonic() + 8
+                return True
+            if owner != self.owner:
+                return "close"
+            if action == "release":
+                self.owner = None
+                self.events.put("close")
+                return True
+            if action != "wait":
+                raise ValueError("无效的窗口操作")
+            self.expires = time.monotonic() + 8
+            events = self.events
+        try:
+            return events.get(timeout=3)
+        except queue.Empty:
+            return None
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -373,19 +420,45 @@ class Handler(BaseHTTPRequestHandler):
             req = json.loads(self.rfile.read(length))
             if not isinstance(req, dict):
                 raise ValueError("请求格式无效")
-            if req.get("op") == "focus" and hasattr(self.server, "focus"):
-                self.server.focus()
-                value = "MultiCodex"
+            if req.get("op") == "window":
+                value = self.server.window.request(req)
             elif req.get("op") == "shutdown":
                 self.server.hosts.prepare_close()
-                close = getattr(self.server, "exit_app", self.server.shutdown)
-                threading.Thread(target=close, daemon=True).start()
+                self.server.window.request({"action": "close"})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
                 value = {}
             else:
                 value = self.server.hosts.handle(req)
             self.reply(200, {"result": value})
         except (TypeError, ValueError, KeyError, OSError) as exc:
             self.reply(400, {"error": str(exc)[:500]})
+
+
+class Backend(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def __init__(self, port):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.window = DesktopWindow()
+        self.hosts = Hosts()
+
+    def server_close(self):
+        super().server_close()
+        if hasattr(self, "hosts"):
+            self.hosts.close()
+
+
+def serve(port):
+    with Backend(port) as api:
+        try:
+            api.serve_forever()
+        except KeyboardInterrupt:
+            pass
 
 
 def main():
@@ -397,15 +470,7 @@ def main():
         from app import desktop
 
         return desktop(args.port)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
-    server.hosts = Hosts()
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()
-        server.hosts.close()
+    serve(args.port)
 
 
 if __name__ == "__main__":

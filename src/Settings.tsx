@@ -9,6 +9,7 @@ import {
   Check,
   LoaderCircle,
   Power,
+  LogOut,
   Plus,
   Terminal,
   Settings2,
@@ -199,14 +200,34 @@ export function Settings({
               </button>
             </div>
           </section>
+          {desktop && (
+            <div className="setting">
+              <span>
+                桌面窗口<small>关闭后任务继续执行，重新打开可接着查看和回答提问。</small>
+              </span>
+              <button
+                className="secondary"
+                onClick={async () => {
+                  try {
+                    if (!(await api('window', { action: 'close' }))) notify('请使用窗口关闭按钮退出')
+                  } catch {
+                    notify('请使用窗口关闭按钮退出')
+                  }
+                }}
+              >
+                <LogOut />
+                退出桌面端
+              </button>
+            </div>
+          )}
           <div className="setting">
             <span>
-              MultiCodex <small>{desktop ? '桌面版' : '本机服务 · ' + location.host}</small>
+              后台服务 <small>本机运行 · {location.host}，下次启动时自动连接</small>
             </span>
             <button
               className="secondary"
               onClick={async () => {
-                if (confirm(desktop ? '退出 MultiCodex？' : '退出本机服务？'))
+                if (confirm('停止 MultiCodex 后台服务？下次打开桌面端时会自动启动。'))
                   try {
                     await api('shutdown')
                     setOff(true)
@@ -216,7 +237,7 @@ export function Settings({
               }}
             >
               <Power />
-              {desktop ? '退出应用' : '退出服务'}
+              停止后台服务
             </button>
           </div>
         </div>

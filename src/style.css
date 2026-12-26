@@ -1290,6 +1290,9 @@ h2 {
 .welcome .bottom {
   max-width: 748px;
 }
+.welcome:has(.commands) .greeting {
+  visibility: hidden;
+}
 .greeting {
   text-align: center;
   margin-bottom: 19px;

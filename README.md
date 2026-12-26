@@ -1,15 +1,23 @@
 # MultiCodex
 
-在同一窗口查看 Windows、WSL 和 SSH Linux 的 Codex 会话。前端使用 React、TypeScript、Vite，服务端使用 Python 标准库和系统 OpenSSH。只监听本机 `127.0.0.1:17654`，没有公网入口。
+MultiCodex 在独立的桌面窗口中管理本机、WSL 和 SSH Linux 的 Codex 会话。界面使用 React、TypeScript 和系统 WebView。独立后台服务使用 Python，只监听本机 `127.0.0.1:17654`。首次打开桌面端会自动启动服务。重复启动会唤起已有窗口。
 
-## 在 Windows 上运行
+可以随时关窗口或在设置里选择「退出桌面端」。后台服务继续处理会话和保留待答问题。再次打开时会连接同一服务。只有「停止后台服务」才会检查未完成任务并退出服务。服务运行在当前用户的登录会话内，不保证关机、注销或网络中断后任务仍在执行。
 
-安装 Python 3.13、Node.js 24 和 Codex CLI。在要使用的环境中完成 Codex 登录。双击 `Start MultiCodex.cmd`。首次启动会安装前端依赖并构建。打开 [本机界面](http://127.0.0.1:17654/) 即可使用。关闭网页后服务继续运行，可在设置底部退出。
+## 安装桌面版
+
+从私有仓库的 [Desktop 工作流](https://github.com/zhouzhiwen2000/multicodex/actions/workflows/desktop.yml) 下载对应平台的构建产物，解开外层归档。使用前请在每个目标环境中安装并登录 Codex CLI。能使用系统 OpenSSH 的环境可添加 SSH 主机。
+
+- **Windows x64** 解压 `MultiCodex-Windows.zip`，保留同目录的 `_internal`，双击 `MultiCodex.exe`。需要 WebView2 Runtime。Windows 会自动发现已安装的 WSL 发行版。
+- **macOS Apple 芯片** 解压 `MultiCodex-macOS-arm64.zip`，把 `MultiCodex.app` 放进“应用程序”。构建未使用 Apple 开发者证书签名和公证。
+- **Linux** 在下载目录执行 `sudo apt install ./MultiCodex-linux.deb`，然后从应用菜单启动。依赖 Python 3.10+、GTK 3 和 WebKitGTK 4.1，已在 Ubuntu 24.04 验证。
+
+## 使用
 
 - `Ctrl K` 搜索标题、项目路径或会话 ID。`Alt N` 新建会话。输入框支持粘贴、拖入和选择图片。
 - 在输入框开头输入 `/` 查看可用命令，继续输入可筛选。用 ↑ ↓ 选择，Enter 或 Tab 确认，Esc 收起。`/plan` 切换计划模式，`/plan 任务` 直接以计划模式发送。`/goal` 打开目标管理，`/goal 目标内容` 预填目标。确认启动后 Codex 会自动执行，支持预算、暂停、继续和清除。需要目标环境的 CLI 支持原生目标接口。
-- 右键会话可置顶、重命名、归档或创建分支。切到项目视图后用图钉固定文件夹。置顶、草稿和显示偏好按浏览器保存在本机。
-- 在设置里添加 SSH 别名或 `user@host`。主机必须已获 OpenSSH 信任并能通过密钥登录。仅本机保存别名、地址和端口，位于 `%LOCALAPPDATA%\MultiCodex\hosts.json`。
+- 右键会话可置顶、重命名、归档或创建分支。切到项目视图后用图钉固定文件夹。桌面版的置顶、草稿和显示偏好保存在独立的本地 WebView 配置中，与之前的浏览器分开。
+- 在设置里添加 SSH 别名或 `user@host`。主机必须已获 OpenSSH 信任并能通过密钥登录。别名、地址和端口保存在本机。Windows 使用 `%LOCALAPPDATA%\MultiCodex\hosts.json`，macOS 和 Linux 使用 `~/.config/MultiCodex/hosts.json`。
 - WSL 和 SSH 目标需要 Python 3.9+，登录 shell 应能找到 `codex`。读取进程通过标准输入传入，无需安装常驻服务。Pillow 可选，用于生成缩略图。
 
 ## 会话边界
@@ -28,4 +36,6 @@ npm test
 npm run test:native
 ```
 
-原生集成测试使用临时 Codex 目录、独立工作目录和本机模拟 Responses 服务，覆盖提问、流式回答、续聊、分支、停止和归档。构建产物、测试临时目录、会话数据与凭据不提交。
+源码运行使用 Node.js 24 和 Python 3.13。Windows 和 macOS 在已激活的 Python 虚拟环境中安装 `python -m pip install -r desktop/requirements.txt`，执行上面的前端构建，再用 `python desktop/build.py` 打包。Windows 也可双击 `Start MultiCodex.cmd`，它优先打开本机已安装的版本。Linux 在构建前端后运行 `bash desktop/build-linux.sh`。产物位于 `.build/packages`。
+
+Windows 的 `npm test` 和 `npm run test:native` 通过 Python 启动器运行。其他平台分别使用 `node --test tests/slash.test.mjs`、`python3 -B -m unittest discover -s tests` 和 `python3 -B tests/native_flow.py`。原生集成测试使用临时 Codex 目录、独立工作目录和本机模拟 Responses 服务，覆盖提问、流式回答、续聊、目标管理、分支、停止和归档。打包后的应用支持 `--smoke-test`，它使用临时配置启动窗口并检查斜杠菜单。构建产物、测试临时目录、会话数据与凭据不提交。
