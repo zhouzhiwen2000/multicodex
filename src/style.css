@@ -929,8 +929,18 @@ th {
   border-bottom: 1px solid var(--border);
   min-width: 80px;
 }
-.katex-display {
+.markdown .katex-display {
   overflow: auto hidden;
+  padding: 0.25em 0;
+  scrollbar-width: thin;
+}
+.markdown .katex-display > .katex {
+  width: max-content;
+  min-width: 100%;
+}
+.markdown .katex-error {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .process {
   margin: 7px 0 10px;

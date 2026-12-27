@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { api, type Prompt, type Row } from './api'
 import { questionAndAnswer, submittedAnswers } from './answers'
+import { normalizeLatex } from './latex'
 import 'katex/dist/katex.min.css'
 import 'highlight.js/styles/github.css'
 
@@ -94,7 +95,7 @@ const Rich = memo(function Rich({ text }: { text: string }) {
           ),
         }}
       >
-        {text}
+        {normalizeLatex(text)}
       </Markdown>
     </div>
   )
