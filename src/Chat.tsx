@@ -21,6 +21,7 @@ import {
   Target,
 } from 'lucide-react'
 import { CommandMenu } from './CommandMenu'
+import { effortLabel } from './effort'
 import { GoalDialog, goalStatus } from './GoalDialog'
 import { parseCommand, slashMenu, type Command } from './slash'
 import { Approval, Streaming, Timeline } from './Messages'
@@ -298,9 +299,9 @@ export default function Chat({
       notify(e.message)
     }
   }
-  const getModels = async () => {
-    setPopup(popup === 'model' ? '' : 'model')
-    if (models.length) return
+  const openPicker = async (picker: 'model' | 'effort') => {
+    setPopup(popup === picker ? '' : picker)
+    if (popup === picker || models.length || (picker === 'effort' && !model && !thread?.model)) return
     setModelErr('')
     try {
       setModels(await api('models', scope))
@@ -338,10 +339,8 @@ export default function Chat({
         input.current?.focus()
         break
       case 'model':
-        void getModels()
-        break
       case 'effort':
-        setPopup('effort')
+        void openPicker(name)
         break
       case 'stop':
         void action('interrupt', { turn: live.turn })
@@ -371,15 +370,6 @@ export default function Chat({
   }
   const current = model || thread?.model || '默认模型'
   const efforts = models.find((m) => m.name === current)?.efforts || ['low', 'medium', 'high', 'xhigh']
-  const effortName: Record<string, string> = {
-    minimal: '最小',
-    low: '低',
-    medium: '中',
-    high: '高',
-    xhigh: '超高',
-    ultra: '极高',
-    none: '关闭',
-  }
   const questionCall = live.prompts?.find((p) => p.call)?.call
   const displayRows = useMemo(
     () =>
@@ -702,7 +692,7 @@ export default function Chat({
               </button>
               <div className="spacer" />
               <div className="toolselect">
-                <button onClick={getModels} title="选择模型" disabled={active}>
+                <button onClick={() => openPicker('model')} title="选择模型" disabled={active}>
                   <span>{current}</span>
                   <ChevronDown size={14} />
                 </button>
@@ -742,17 +732,13 @@ export default function Chat({
                 )}
               </div>
               <div className="toolselect">
-                <button
-                  title="推理强度"
-                  onClick={() => setPopup(popup === 'effort' ? '' : 'effort')}
-                  disabled={active}
-                >
-                  {effortName[effort || thread?.effort || ''] || '自动'}
+                <button title="Reasoning effort" onClick={() => openPicker('effort')} disabled={active}>
+                  <span>{effortLabel(effort || thread?.effort)}</span>
                   <ChevronDown size={14} />
                 </button>
                 {popup === 'effort' && (
                   <div className="popup effort">
-                    <b>推理强度</b>
+                    <b>Reasoning effort</b>
                     {['', ...efforts].map((v) => (
                       <button
                         key={v}
@@ -761,7 +747,7 @@ export default function Chat({
                           setPopup('')
                         }}
                       >
-                        {v ? effortName[v] || v : '会话默认'}
+                        {v ? effortLabel(v) : 'Session default'}
                         {effort === v && <Check size={14} />}
                       </button>
                     ))}
