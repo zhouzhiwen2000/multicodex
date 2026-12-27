@@ -1033,6 +1033,17 @@ th {
   max-width: 96vw;
   max-height: 92dvh;
 }
+.image-caption {
+  position: absolute;
+  bottom: 16px;
+  max-width: 90%;
+  padding: 6px 12px;
+  border-radius: 14px;
+  color: white;
+  background: #15171dcc;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .lightbox .icon {
   position: absolute;
   right: 20px;

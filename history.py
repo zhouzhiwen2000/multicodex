@@ -3,10 +3,15 @@
 import base64
 import hashlib
 import json
+import mmap
 import os
 import re
+import shutil
 import sqlite3
-from contextlib import closing
+import subprocess
+import tempfile
+from contextlib import closing, contextmanager, nullcontext
+from functools import lru_cache
 from pathlib import Path
 
 HOME = (
@@ -274,6 +279,106 @@ def raster(b64):
     raise ValueError("不支持此图片格式")
 
 
+def image_groups(stream):
+    """Pair ImageView events with the images in the same tool result, in order."""
+    pending = []
+    offset = 0
+    for line in stream:
+        start, offset = offset, offset + len(line)
+        if not pending and b'"ImageView"' not in line[:512]:
+            continue
+        try:
+            event = json.loads(line)
+            payload = event["payload"]
+            kind = payload.get("type")
+            item = payload.get("item") or {}
+            if event["type"] == "event_msg" and kind == "item_completed":
+                if item.get("type") == "ImageView":
+                    pending.append(item["id"])
+                    continue
+                if item.get("type") in ("CommandExecution", "FileChange", "Extension"):
+                    continue
+            if event["type"] == "token_usage_record":
+                continue
+            if event["type"] == "response_item":
+                if kind == "function_call":
+                    continue
+                if pending and kind in (
+                    "function_call_output",
+                    "custom_tool_call_output",
+                ):
+                    images = list(media(payload))
+                    if len(images) == len(pending):
+                        yield start, pending, images
+        except (ValueError, KeyError, AttributeError, TypeError):
+            pass
+        # Never borrow a later output across a turn, message, or ambiguous result.
+        pending = []
+
+
+@contextmanager
+def image_stream(path):
+    if path.suffix != ".zst":
+        with path.open("rb") as stream:
+            yield stream
+        return
+    exe = shutil.which("zstd")
+    if not exe:
+        raise ValueError("此环境缺少 zstd，无法读取压缩会话中的图片")
+    with subprocess.Popen(
+        [exe, "-qdc", "--", str(path)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    ) as proc:
+        yield proc.stdout
+        if proc.wait():
+            raise ValueError("会话图片解压失败")
+
+
+@lru_cache(maxsize=2)
+def image_index(path, size, mtime_ns):
+    # Plain rollouts are seekable. For archives, spool only the images on the
+    # originating host, so a page of thumbnails needs a single decompression.
+    positions = {}
+    archive = tempfile.TemporaryFile if path.suffix == ".zst" else nullcontext
+    with archive() as spool, image_stream(path) as stream:
+        for offset, ids, images in image_groups(stream):
+            for i, key in enumerate(ids):
+                if spool is None:
+                    positions[key] = (offset, i)
+                else:
+                    start = spool.tell()
+                    spool.write(images[i].encode())
+                    positions[key] = (start, spool.tell())
+        if spool is not None and spool.tell():
+            spool.flush()
+            return positions, mmap.mmap(spool.fileno(), 0, access=mmap.ACCESS_READ)
+    return positions, None
+
+
+def saved_image(sid, item_id):
+    source = record(sid).get("rollout_path") or ""
+    path = safe_file(source.removesuffix(".zst"))
+    if path and not path.is_file():
+        path = path.with_suffix(".jsonl.zst")
+        if path.is_symlink():
+            path = None
+    if not path or not path.is_file():
+        raise ValueError("找不到此会话的图片记录")
+    stat = path.stat()
+    positions, archive = image_index(path, stat.st_size, stat.st_mtime_ns)
+    if item_id not in positions:
+        raise ValueError("会话中没有可匹配的图片副本")
+    offset, index = positions[item_id]
+    if archive is not None:
+        return archive[offset:index]
+    with path.open("rb") as stream:
+        stream.seek(offset)
+        return list(media(json.loads(stream.readline())["payload"]))[index]
+
+
 def detail(sid, key, thumbnail=False):
     import hmac
 
@@ -296,11 +401,18 @@ def detail(sid, key, thumbnail=False):
         v = payload.get("item") or payload
     if kind == "tool":
         return {"text": result_text(v)}
+    saved = False
     if kind == "file":
         path = picture_path(sid, v)
-        if not path:
-            raise ValueError("原图已移动或超出项目目录")
-        mime, raw = raster(base64.b64encode(path.read_bytes()))
+        try:
+            if not path:
+                raise ValueError("原图已移动或超出项目目录")
+            mime, raw = raster(base64.b64encode(path.read_bytes()))
+        except (OSError, ValueError):
+            if v.get("type") != "imageView" or not v.get("id"):
+                raise
+            mime, raw = raster(saved_image(sid, v["id"]))
+            saved = True
     else:
         mime, raw = raster(list(media(v))[int(kind)])
     if thumbnail:
@@ -317,7 +429,7 @@ def detail(sid, key, thumbnail=False):
                     mime, raw = "image/jpeg", dst.getvalue()
         except Exception:
             pass
-    return {"mime": mime, "data": base64.b64encode(raw).decode()}
+    return {"mime": mime, "data": base64.b64encode(raw).decode(), "saved": saved}
 
 
 def project(sid, off, row):
@@ -576,7 +688,9 @@ def indexed_row(sid, ordinal, ms, v):
             if k == "imageGeneration"
             else "查看图片 · " + Path(v.get("path", "")).name,
         )
-        if picture_path(sid, v) and not v.get("result"):
+        if not v.get("result") and (
+            (k == "imageView" and v.get("id")) or picture_path(sid, v)
+        ):
             row["images"].append(ref(sid, off, "file"))
     elif k == "collabAgentToolCall":
         row.update(role="notice", text="子代理 · " + compact(v.get("tool")))

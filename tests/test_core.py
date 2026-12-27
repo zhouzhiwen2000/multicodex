@@ -2,9 +2,12 @@ import base64
 import io
 import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -36,6 +39,109 @@ class History(unittest.TestCase):
         )
         m.start()
         self.addCleanup(m.stop)
+
+    def image_records(self):
+        # Deliberately use different rollout ordinals than the SQLite projection.
+        keys = []
+        views = []
+        blocks = []
+        png = b"\x89PNG\r\n\x1a\n"
+        with closing(sqlite3.connect(self.base / "thread_history_1.sqlite")) as db:
+            db.execute("CREATE TABLE thread_items(thread_id,rollout_ordinal,item_json)")
+            for i in (1, 2):
+                item = {
+                    "type": "imageView",
+                    "id": f"img{i}",
+                    "path": f"deleted-{i}.png",
+                }
+                db.execute(
+                    "INSERT INTO thread_items VALUES ('test', ?, ?)",
+                    (i + 10, history.encode(item)),
+                )
+                keys.append(history.indexed_row("test", i + 10, 0, item)["images"][0])
+                views.append(
+                    {
+                        "type": "event_msg",
+                        "payload": {
+                            "type": "item_completed",
+                            "item": dict(item, type="ImageView"),
+                        },
+                    }
+                )
+                content = base64.b64encode(png + bytes([i])).decode()
+                blocks.append(
+                    {
+                        "type": "input_image",
+                        "image_url": "data:image/png;base64," + content,
+                    }
+                )
+            db.commit()
+        events = [
+            *views,
+            {"type": "token_usage_record", "payload": {}},
+            {
+                "type": "response_item",
+                "payload": {"type": "custom_tool_call_output", "output": blocks},
+            },
+        ]
+        self.file.write_text(
+            "".join(history.encode(e) + "\n" for e in events), encoding="utf8"
+        )
+        self.addCleanup(history.image_index.cache_clear)
+        return keys, events
+
+    def test_viewed_images_from_same_tool_in_order(self):
+        keys, _ = self.image_records()
+        for i in (2, 1):
+            result = history.detail("test", keys[i - 1])
+            self.assertTrue(result["saved"])
+            self.assertEqual(base64.b64decode(result["data"])[-1], i)
+        with self.assertRaises(ValueError):
+            history.detail("other", keys[0])
+        original = self.base / "deleted-1.png"
+        original.write_bytes(b"\x89PNG\r\n\x1a\noriginal")
+        result = history.detail("test", keys[0])
+        self.assertFalse(result["saved"])
+        self.assertEqual(base64.b64decode(result["data"]), original.read_bytes())
+
+    def test_no_guessing_when_a_tool_result_is_ambiguous(self):
+        keys, events = self.image_records()
+        boundary = {"type": "event_msg", "payload": {"type": "task_complete"}}
+        for rows in (events[1:], [*events[:-1], boundary, events[-1]]):
+            self.file.write_text(
+                "".join(history.encode(e) + "\n" for e in rows), encoding="utf8"
+            )
+            with self.assertRaises(ValueError):
+                history.detail("test", keys[1])
+
+    def test_external_file_is_not_used_as_a_fallback(self):
+        keys, _ = self.image_records()
+        with tempfile.TemporaryDirectory() as other:
+            path = Path(other) / "private.png"
+            path.write_bytes(b"\x89PNG\r\n\x1a\nprivate")
+            item = {"type": "imageView", "id": "img1", "path": str(path)}
+            with closing(sqlite3.connect(self.base / "thread_history_1.sqlite")) as db:
+                db.execute(
+                    "UPDATE thread_items SET item_json=? WHERE rollout_ordinal=11",
+                    (history.encode(item),),
+                )
+                db.commit()
+            result = history.detail("test", keys[0])
+            self.assertTrue(result["saved"])
+            self.assertEqual(base64.b64decode(result["data"])[-1], 1)
+
+    @unittest.skipUnless(shutil.which("zstd"), "requires zstd")
+    def test_zstd_image_recovery(self):
+        keys, _ = self.image_records()
+        subprocess.run(["zstd", "-q", str(self.file)], check=True)
+        self.file.unlink()
+        for i, key in enumerate(keys, 1):
+            result = history.detail("test", key)
+            self.assertEqual(base64.b64decode(result["data"])[-1], i)
+        with patch.object(shutil, "which", return_value=None):
+            history.image_index.cache_clear()
+            with self.assertRaisesRegex(ValueError, "zstd"):
+                history.detail("test", keys[0])
 
     def test_large_output_lazy_and_read_only(self):
         picture = base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(512)).decode()

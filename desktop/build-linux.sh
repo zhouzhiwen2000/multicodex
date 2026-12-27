@@ -17,7 +17,7 @@ cp desktop/icon.png "$stage/usr/share/icons/hicolor/1024x1024/apps/multicodex.pn
 python3 -m pip install --no-compile --disable-pip-version-check --target "$app" "$(grep '^pywebview==' desktop/requirements.txt)"
 cat > "$stage/DEBIAN/control" <<EOF
 Package: multicodex
-Version: 0.2.5
+Version: 0.2.6
 Architecture: all
 Maintainer: MultiCodex <zhouzhiwen2000@users.noreply.github.com>
 Depends: python3 (>= 3.10), python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, gir1.2-webkit2-4.1, gir1.2-soup-3.0

@@ -104,13 +104,16 @@ type Resource = { host: string; sid: string }
 function Picture({ item, scope }: { item: string; scope: Resource }) {
   const [thumb, setThumb] = useState(''),
     [full, setFull] = useState(''),
+    [saved, setSaved] = useState(false),
     [open, setOpen] = useState(false),
     [err, setErr] = useState('')
   const place = useRef<HTMLButtonElement>(null)
   const load = async (thumbnail: boolean) => {
+    setErr('')
     try {
       const data = await api('detail', { ...scope, key: item, thumbnail })
       const src = 'data:' + data.mime + ';base64,' + data.data
+      setSaved(!!data.saved)
       if (thumbnail) setThumb(src)
       else setFull(src)
     } catch (e: any) {
@@ -144,7 +147,7 @@ function Picture({ item, scope }: { item: string; scope: Resource }) {
       <button
         className="photo"
         ref={place}
-        title={err || '查看原图'}
+        title={err || (saved ? '查看会话副本' : '查看原图')}
         onClick={() => {
           setOpen(true)
           if (!full) void load(false)
@@ -164,10 +167,11 @@ function Picture({ item, scope }: { item: string; scope: Resource }) {
             <X />
           </button>
           {full || thumb ? (
-            <img src={full || thumb} alt="查看原图" />
-          ) : (
-            err || <LoaderCircle className="spin" />
-          )}
+            <img src={full || thumb} alt={saved ? '会话副本' : '原图'} />
+          ) : !err ? (
+            <LoaderCircle className="spin" />
+          ) : null}
+          {(saved || err) && <div className="image-caption">{err || '会话副本'}</div>}
         </div>
       )}
     </>
