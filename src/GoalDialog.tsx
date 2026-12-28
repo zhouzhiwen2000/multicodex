@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Target, X } from 'lucide-react'
-import { api, type Goal, type Thread } from './api'
+import { api, type Goal, type Thread, type Permission } from './api'
 
 export const goalStatus = {
   active: '进行中',
@@ -17,12 +17,13 @@ type Props = {
   sid: string
   cwd: string
   model: string
+  permission?: Permission
   initial: string
   close: () => void
   done: (result: Result) => void
 }
 
-export function GoalDialog({ host, sid, cwd, model, initial, close, done }: Props) {
+export function GoalDialog({ host, sid, cwd, model, permission, initial, close, done }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [goal, setGoal] = useState<Goal | null>(null)
   const [objective, edit] = useState(initial)
@@ -65,7 +66,8 @@ export function GoalDialog({ host, sid, cwd, model, initial, close, done }: Prop
     save(true)
     fail('')
     try {
-      const result = await api<Result>('goal', {
+      const result = await api<Result>(permission ? 'goalWithPermissions' : 'goal', {
+        permission,
         host,
         sid,
         action,

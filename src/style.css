@@ -1349,6 +1349,34 @@ h2 {
 .popup.effort {
   min-width: 180px;
 }
+.toolselect.permission {
+  flex-shrink: 0;
+}
+.permission > button.elevated {
+  color: var(--red, #c45122);
+}
+.toolselect.permission .popup:not(.effort) {
+  left: -66px;
+  right: auto;
+  width: min(292px, 78vw);
+  max-height: 40dvh;
+}
+.permission small {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: normal;
+}
+.permission .popup > small {
+  padding: 0 10px 5px;
+}
+@media (max-width: 1000px) {
+  .permission > button span,
+  .permission > button svg:last-child {
+    display: none;
+  }
+}
 .popup.commands {
   left: 0;
   width: min(400px, 100%);

@@ -18,6 +18,7 @@ import {
   Terminal,
   ChevronRight,
   Server,
+  ShieldCheck,
   Target,
 } from 'lucide-react'
 import { CommandMenu } from './CommandMenu'
@@ -39,8 +40,15 @@ import {
   type Row,
   type Live,
   type Prefs,
+  type Permission,
   type Model,
 } from './api'
+
+const permissions = [
+  ['read-only', '只读', '仅查看文件，限制写入和联网'],
+  ['workspace-write', '工作区写入', '可修改项目，超出范围时请求审批'],
+  ['danger-full-access', '完全访问', '不限制文件和网络访问，命令无需审批'],
+] as const
 
 type Props = {
   host: Host
@@ -101,6 +109,10 @@ export default function Chat({
     [modelErr, setModelErr] = useState(''),
     [path, setPath] = useState(cwd)
   const [pending, setPending] = useState<PendingMessage[]>([])
+  const [newPermission, setNewPermission] = useState<Permission>()
+  const permission = sid ? live.permission : newPermission
+  const permissionLabel =
+    permissions.find(([id]) => id === permission)?.[1] ?? (permission === 'custom' ? '自定义' : '权限')
   const nextMessage = useRef(0)
   const box = useRef<HTMLDivElement>(null),
     scroll = useRef<HTMLDivElement>(null),
@@ -255,6 +267,31 @@ export default function Chat({
     }
   }
   const active = !!live.turn
+  async function choosePermission(mode?: Permission) {
+    if (busy || active || running) return
+    setPopup('')
+    if (
+      mode === 'danger-full-access' &&
+      !confirm(
+        `允许此会话在 ${host.name} 上完全访问文件和网络，并无需审批执行命令？仅在信任项目及其内容时允许。`,
+      )
+    )
+      return
+    if (!sid) {
+      setNewPermission(mode)
+      return
+    }
+    if (!mode) return
+    setBusy(true)
+    try {
+      await api('permissions', { ...scope, permission: mode })
+      requestNow.current()
+    } catch (e: any) {
+      notify(e.message)
+    } finally {
+      setBusy(false)
+    }
+  }
   const commandState = { thread: !!sid, active, plan }
   const options = popup === 'slash' ? slashMenu(text, commandState) : []
   const selected = Math.min(highlight, options.length - 1)
@@ -265,7 +302,8 @@ export default function Chat({
     const message = { id: ++nextMessage.current, text: body.trim(), attachments: images.length }
     if (sid) setPending((items) => [...items, message])
     try {
-      const result = await api(active ? 'steer' : 'send', {
+      const result = await api(active ? 'steer' : newPermission ? 'sendWithPermissions' : 'send', {
+        permission: newPermission,
         ...scope,
         text: body,
         images,
@@ -389,6 +427,7 @@ export default function Chat({
       {goalDialog && (
         <GoalDialog
           {...scope}
+          permission={newPermission}
           cwd={cwd}
           model={model}
           initial={goalDialog.initial}
@@ -697,6 +736,50 @@ export default function Chat({
                 <ClipboardList size={16} />
                 <span>计划</span>
               </button>
+              <div className="toolselect permission">
+                <button
+                  title={'会话权限 · ' + permissionLabel}
+                  aria-label={'会话权限 · ' + permissionLabel}
+                  aria-expanded={popup === 'permission'}
+                  className={permission === 'danger-full-access' ? 'elevated' : ''}
+                  disabled={busy}
+                  onClick={() => setPopup(popup === 'permission' ? '' : 'permission')}
+                >
+                  <ShieldCheck size={16} />
+                  <span>{permissionLabel}</span>
+                  <ChevronDown size={14} />
+                </button>
+                {popup === 'permission' && (
+                  <div className="popup">
+                    <b>
+                      {active || running
+                        ? '任务执行中，结束后可切换权限'
+                        : sid
+                          ? '当前会话权限'
+                          : '新会话权限'}
+                    </b>
+                    {!sid && (
+                      <button onClick={() => choosePermission()}>
+                        沿用 Codex 配置{!permission && <Check />}
+                      </button>
+                    )}
+                    {sid && !permission && <small>沿用会话配置，连接后显示当前权限</small>}
+                    {permissions.map(([mode, label, description]) => (
+                      <button
+                        key={mode}
+                        disabled={active || running || busy || loading}
+                        onClick={() => choosePermission(mode)}
+                      >
+                        <div>
+                          {label}
+                          <small>{description}</small>
+                        </div>
+                        {permission === mode && <Check />}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <div className="spacer" />
               <div className="toolselect">
                 <button onClick={() => openPicker('model')} title="选择模型" disabled={active}>

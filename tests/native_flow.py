@@ -148,7 +148,15 @@ mock.release = threading.Event()
 try:
     png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAJ0lEQVR4nO3NsQkAAAgDsJ7v1/YKByGQPcnsLYFAIBAIBAKBQPAlKPuJHFtkK2e7AAAAAElFTkSuQmCC"
     r = c.action(
-        "send", "", dict(cwd=str(work), text="offline test", mode="plan", images=[png])
+        "sendWithPermissions",
+        "",
+        dict(
+            cwd=str(work),
+            text="offline test",
+            mode="plan",
+            images=[png],
+            permission="read-only",
+        ),
     )
     sid = r["new"]["id"]
     until(lambda: c.snapshot(sid).get("prompts"))
@@ -186,6 +194,10 @@ try:
     assert detail(sid, ref)["mime"] == "image/png"
     assert any(row["text"] == "MultiCodex fixture" for row in page["rows"])
     assert not page["running"]
+    assert c.snapshot(sid)["permission"] == "read-only"
+    for mode in ("workspace-write", "read-only"):
+        c.action("permissions", sid, {"permission": mode})
+        until(lambda: c.snapshot(sid)["permission"] == mode)
     c.action("rename", sid, dict(name="fixture title"))
     until(lambda: inventory()[0]["title"] == "fixture title")
     c.close()

@@ -14,6 +14,33 @@ from history import encode, history, meta, raster, record
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
+PERMISSIONS = {
+    "read-only": ("never", {"type": "readOnly", "networkAccess": False}),
+    "workspace-write": (
+        "on-request",
+        {
+            "type": "workspaceWrite",
+            "writableRoots": [],
+            "networkAccess": False,
+            "excludeTmpdirEnvVar": True,
+            "excludeSlashTmp": True,
+        },
+    ),
+    "danger-full-access": ("never", {"type": "dangerFullAccess"}),
+}
+
+
+def permission_mode(settings):
+    policy = settings.get("sandboxPolicy") or settings.get("sandbox") or {}
+    for mode, (approval, sandbox) in PERMISSIONS.items():
+        if (
+            policy.get("type") == sandbox["type"]
+            and settings.get("approvalPolicy") == approval
+            and not policy.get("networkAccess")
+        ):
+            return mode
+    return "custom" if policy else None
+
 
 def codex_command():
     if os.name == "nt":
@@ -66,6 +93,7 @@ class Runtime:
         self.live = {}
         self.goals = {}
         self.attached = {}
+        self.permissions = {}
         self.async_questions = {}
         self.shared = False
 
@@ -148,7 +176,7 @@ class Runtime:
                     "clientInfo": {
                         "name": "multicodex",
                         "title": "MultiCodex",
-                        "version": "0.2.11",
+                        "version": "0.2.12",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -192,6 +220,7 @@ class Runtime:
         self.active.clear()
         self.goals.clear()
         self.attached.clear()
+        self.permissions.clear()
 
     def close(self):
         with self.lock:
@@ -250,6 +279,9 @@ class Runtime:
             }
             return
         if not sid:
+            return
+        if method == "thread/settings/updated":
+            self.permissions[sid] = permission_mode(p["threadSettings"])
             return
         if method == "thread/goal/updated":
             self.goals[sid] = p["goal"]
@@ -362,6 +394,7 @@ class Runtime:
                 turn=self.active.get(sid),
                 prompts=prompts,
                 connected=sid in self.attached,
+                permission=self.permissions.get(sid),
                 goal=self.goals.get(sid),
                 shared=self.shared,
             )
@@ -423,6 +456,7 @@ class Runtime:
         t = res["thread"]
         sid = t["id"]
         self.attached[sid] = res.get("model")
+        self.permissions[sid] = permission_mode(res)
         return meta(
             dict(
                 id=sid,
@@ -459,9 +493,17 @@ class Runtime:
             raise ValueError("项目文件夹不存在，请使用目标环境的绝对路径")
         self.ensure()
         args = {"cwd": str(cwd)}
+        mode = data.get("permission")
+        if mode:
+            if mode not in PERMISSIONS:
+                raise ValueError("未知权限模式")
+            args.update(sandbox=mode, approvalPolicy=PERMISSIONS[mode][0])
         if data.get("model"):
             args["model"] = data["model"]
-        return self.remember(self.call("thread/start", args))
+        res = self.call("thread/start", args)
+        if mode and permission_mode(res) != mode:
+            raise ValueError("Codex 未采用所选权限，未发送任务")
+        return self.remember(res)
 
     def goal(self, sid, data):
         action = data["action"]
@@ -514,6 +556,28 @@ class Runtime:
         return res
 
     def action(self, op, sid, data):
+        # Separate operations keep older workers from silently ignoring the choice.
+        if op in ("sendWithPermissions", "goalWithPermissions", "permissions"):
+            mode = data.get("permission")
+            if mode not in PERMISSIONS:
+                raise ValueError("未知权限模式")
+            if op == "permissions":
+                self.attach(sid)
+                if sid in self.active:
+                    raise ValueError("请等当前任务结束后再更改权限")
+                approval, sandbox = PERMISSIONS[mode]
+                self.call(
+                    "thread/settings/update",
+                    {
+                        "threadId": sid,
+                        "approvalPolicy": approval,
+                        "sandboxPolicy": sandbox,
+                    },
+                )
+                return {}
+            if sid:
+                raise ValueError("请先设置当前会话的权限")
+            op = "send" if op == "sendWithPermissions" else "goal"
         if op == "goal":
             return self.goal(sid, data)
         if op == "answer":
@@ -556,6 +620,7 @@ class Runtime:
                 return self.remember(res)
             if op == "archive":
                 self.attached.pop(sid, None)
+                self.permissions.pop(sid, None)
             return {}
         if op == "attach":
             self.attach(sid)

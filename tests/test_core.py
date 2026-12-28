@@ -262,6 +262,48 @@ class History(unittest.TestCase):
 
 
 class Controls(unittest.TestCase):
+    def test_permission_changes_are_explicit_and_blocked_during_work(self):
+        c = runtime.Runtime()
+        c.attached["t"] = "fixture"
+        c.call = Mock()
+        with self.assertRaises(ValueError):
+            c.action("permissions", "t", {"permission": "arbitrary"})
+        c.active["t"] = "turn"
+        with self.assertRaises(ValueError):
+            c.action("permissions", "t", {"permission": "danger-full-access"})
+        c.call.assert_not_called()
+        c.active.clear()
+        c.action("permissions", "t", {"permission": "danger-full-access"})
+        c.call.assert_called_once_with(
+            "thread/settings/update",
+            {
+                "threadId": "t",
+                "approvalPolicy": "never",
+                "sandboxPolicy": {"type": "dangerFullAccess"},
+            },
+        )
+        self.assertIsNone(c.snapshot("t")["permission"])
+
+    def test_new_thread_does_not_send_under_unexpected_permissions(self):
+        c = runtime.Runtime()
+        c.ensure = Mock()
+        c.call = Mock(
+            return_value={
+                "thread": {"id": "t"},
+                "sandbox": {"type": "dangerFullAccess"},
+                "approvalPolicy": "never",
+            }
+        )
+        with self.assertRaises(ValueError):
+            c.action(
+                "sendWithPermissions", "", {"text": "test", "permission": "read-only"}
+            )
+        self.assertEqual(c.call.call_count, 1)
+        self.assertEqual(c.call.call_args.args[1]["sandbox"], "read-only")
+        c.start({})
+        self.assertNotIn("sandbox", c.call.call_args.args[1])
+        self.assertNotIn("approvalPolicy", c.call.call_args.args[1])
+
     def test_prompts_scoped_by_thread_and_turn(self):
         c = runtime.Runtime()
         c.write = Mock()

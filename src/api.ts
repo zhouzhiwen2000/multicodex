@@ -61,7 +61,9 @@ export type Goal = {
   tokenBudget: number | null
   tokensUsed: number
 }
+export type Permission = 'read-only' | 'workspace-write' | 'danger-full-access'
 export type Live = {
+  permission?: Permission | 'custom' | null
   goal?: Goal | null
   connected?: boolean
   turn?: string
@@ -99,6 +101,8 @@ export async function api<T = any>(op: string, body: object = {}): Promise<T> {
     throw new Error('本机服务已断开，请重新启动 MultiCodex。')
   }
   const data = await res.json()
+  if (!res.ok && data.error === '未知操作' && (op === 'permissions' || op.endsWith('WithPermissions')))
+    throw new Error('后台版本较旧，权限未生效。任务结束后请在设置中停止后台服务，再打开 MultiCodex。')
   if (!res.ok) throw new Error(data.error || '请求失败')
   return data.result
 }

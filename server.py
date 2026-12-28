@@ -159,9 +159,10 @@ class Channel:
                         self.proc.stdin.write(bundle())
                 result = self.pool.submit(self.exchange, req).result(
                     timeout=160
-                    if req["op"] == "goal"
+                    if req["op"] in ("goal", "goalWithPermissions")
                     else 115
-                    if req["op"] in ("send", "attach", "steer")
+                    if req["op"]
+                    in ("send", "sendWithPermissions", "permissions", "attach", "steer")
                     else 60
                 )
             except (OSError, TimeoutError, ValueError) as e:
