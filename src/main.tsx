@@ -553,6 +553,7 @@ function Workspace({
             thread={th}
             host={host}
             cwd={th?.cwd || cwd}
+            home={data.home}
             setCwd={(v) => {
               setCwd(v)
               save(key + '/cwd', v)

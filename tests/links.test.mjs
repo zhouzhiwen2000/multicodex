@@ -3,7 +3,15 @@ import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import Markdown from 'react-markdown'
-import { fileTarget, messageUrl } from '../src/links.ts'
+import { fileTarget, messageUrl, sshPath } from '../src/links.ts'
+
+test('SSH shows and copies paths relative to the remote project or home', () => {
+  const resolve = (url) => sshPath(link(url), '/work/project', '/home/user')
+  assert.equal(resolve('sandbox:/mnt/data/a%20b.pdf'), '/mnt/data/a b.pdf')
+  assert.equal(resolve('../out/./file.txt#L42'), '/work/out/file.txt')
+  assert.equal(resolve('~/src/main.ts:10'), '/home/user/src/main.ts')
+  assert.equal(sshPath('file.txt', '', ''), 'file.txt')
+})
 
 function link(target) {
   let value

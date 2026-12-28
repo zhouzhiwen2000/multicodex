@@ -45,6 +45,7 @@ type Props = {
   host: Host
   thread?: Thread
   cwd: string
+  home: string
   projects: string[]
   setCwd: (p: string) => void
   prefs: Prefs
@@ -62,6 +63,7 @@ export default function Chat({
   host,
   thread,
   cwd,
+  home,
   projects,
   setCwd,
   prefs,
@@ -434,7 +436,7 @@ export default function Chat({
                 </div>
               )
             )}
-            <LinkContext.Provider value={{ host: host.id, cwd: thread?.cwd || cwd, notify }}>
+            <LinkContext.Provider value={{ host: host.id, cwd: thread?.cwd || cwd, home, notify }}>
               <Timeline
                 scope={scope}
                 rows={displayRows}

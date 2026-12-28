@@ -1,6 +1,23 @@
 import { defaultUrlTransform } from 'react-markdown'
 
 const drive = /^\/?[a-z]:(?:[\\/]|%5c)/i
+
+export function sshPath(path: string, cwd: string, home: string) {
+  if (!path || drive.test(path)) return path
+  if (path === '~' || path.startsWith('~/')) {
+    if (!home.startsWith('/')) return path
+    path = home + path.slice(1)
+  } else if (!path.startsWith('/')) {
+    if (!cwd.startsWith('/')) return path
+    path = cwd + '/' + path
+  }
+  const parts: string[] = []
+  for (const part of path.split('/')) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+  return '/' + parts.join('/')
+}
 const sandbox = /^sandbox:(?=\/(?![\\/]))/i
 
 export function messageUrl(url: string, key: string) {

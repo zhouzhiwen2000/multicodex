@@ -34,7 +34,7 @@ import {
 import { api, type Prompt, type Row } from './api'
 import { questionAndAnswer, submittedAnswers } from './answers'
 import { normalizeLatex } from './latex'
-import { fileTarget, messageUrl } from './links'
+import { fileTarget, messageUrl, sshPath } from './links'
 import 'katex/dist/katex.min.css'
 import 'highlight.js/styles/github.css'
 
@@ -71,22 +71,28 @@ function Code({ children }: { children?: ReactNode }) {
     </div>
   )
 }
-export const LinkContext = createContext({ host: '', cwd: '', notify: (_message: string) => {} })
+export const LinkContext = createContext({
+  host: '',
+  cwd: '',
+  home: '',
+  notify: (_message: string) => {},
+})
 
 function MessageLink({ href = '', children }: { href?: string; children?: ReactNode }) {
-  const { host, cwd, notify } = useContext(LinkContext)
+  const { host, cwd, home, notify } = useContext(LinkContext)
   if (/^https?:\/\//i.test(href))
     return (
       <a href={href} target="_blank" rel="noreferrer">
         {children}
       </a>
     )
-  const path = fileTarget(href)
-  if (!path) return <code>{children}</code>
+  const target = fileTarget(href)
+  if (!target) return <code>{children}</code>
   type Bridge = {
     pywebview?: { api?: { reveal_path?: (path: string, host: string, cwd: string) => Promise<string> } }
   }
   const remote = host.startsWith('ssh:')
+  const path = remote ? sshPath(target, cwd, home) : target
   const open = async () => {
     const reveal = (window as Window & Bridge).pywebview?.api?.reveal_path
     try {
@@ -101,12 +107,17 @@ function MessageLink({ href = '', children }: { href?: string; children?: ReactN
       notify('无法打开路径 · ' + path)
     }
   }
+  if (remote)
+    return (
+      <>
+        {children !== path && children !== target && children !== href && <>{children} </>}
+        <button className="file-link" title="复制 SSH 远程路径" onClick={open}>
+          <code>{path}</code>
+        </button>
+      </>
+    )
   return (
-    <button
-      className="file-link"
-      title={(remote ? '复制远程路径' : '在文件管理器中打开') + ' · ' + path}
-      onClick={open}
-    >
+    <button className="file-link" title={'在文件管理器中打开 · ' + path} onClick={open}>
       {children}
     </button>
   )
