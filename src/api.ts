@@ -101,6 +101,8 @@ export async function api<T = any>(op: string, body: object = {}): Promise<T> {
     throw new Error('本机服务已断开，请重新启动 MultiCodex。')
   }
   const data = await res.json()
+  if (!res.ok && data.error === '未知操作' && op === 'upload')
+    throw new Error('当前后台不支持文件附件，请更新并重启 MultiCodex 后台服务')
   if (!res.ok && data.error === '未知操作' && (op === 'permissions' || op.endsWith('WithPermissions')))
     throw new Error('后台版本较旧，权限未生效。任务结束后请在设置中停止后台服务，再打开 MultiCodex。')
   if (!res.ok) throw new Error(data.error || '请求失败')
@@ -146,13 +148,37 @@ export const timeLabel = (n: number) => {
       : then.getMonth() + 1 + '/' + then.getDate()
 }
 export const projectName = (cwd: string) => cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd || '无项目'
-export function fileData(file: File) {
+export function fileData(file: Blob) {
   return new Promise<string>((resolve, reject) => {
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type) || file.size > 16 * 1024 * 1024)
-      return reject(new Error('请选择 16 MB 以内的 PNG、JPEG、GIF 或 WebP 图片'))
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
-    reader.onerror = () => reject(new Error('图片读取失败'))
+    reader.onerror = () => reject(new Error('文件读取失败，请确认文件可用，暂不支持文件夹'))
     reader.readAsDataURL(file)
   })
+}
+
+export async function uploadFile(host: string, file: File, progress: (percent: number) => void) {
+  const step = 768 * 1024
+  let id: string | undefined
+  try {
+    for (let offset = 0; offset <= file.size; offset += step) {
+      const chunk = (await fileData(file.slice(offset, offset + step))).split(',')[1]
+      const result = await api<{ id?: string; path?: string }>('upload', {
+        host,
+        id,
+        name: file.name,
+        size: file.size,
+        offset,
+        chunk,
+      })
+      if (result.path) return result.path
+      if (!result.id) break
+      id = result.id
+      progress(Math.floor(((offset + step) * 100) / file.size))
+    }
+    throw new Error('文件未完整上传')
+  } catch (err) {
+    if (id) await api('upload', { host, id, cancel: true }).catch(() => {})
+    throw err
+  }
 }

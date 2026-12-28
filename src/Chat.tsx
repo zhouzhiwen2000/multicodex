@@ -19,6 +19,7 @@ import {
   ChevronRight,
   Server,
   ShieldCheck,
+  FileText,
   Target,
 } from 'lucide-react'
 import { CommandMenu } from './CommandMenu'
@@ -30,6 +31,7 @@ import { Approval, LinkContext, Streaming, Timeline } from './Messages'
 import {
   api,
   fileData,
+  uploadFile,
   projectName,
   save,
   saved,
@@ -43,6 +45,26 @@ import {
   type Permission,
   type Model,
 } from './api'
+
+type Attachment = { file: File; image: boolean; path?: string }
+
+function AttachmentPreview({ item }: { item: Attachment }) {
+  const [src, setSrc] = useState('')
+  useEffect(() => {
+    if (!item.image) return
+    const url = URL.createObjectURL(item.file)
+    setSrc(url)
+    return () => URL.revokeObjectURL(url)
+  }, [item])
+  return item.image ? (
+    src && <img src={src} alt={item.file.name} />
+  ) : (
+    <div className="file-preview" title={item.file.name}>
+      <FileText size={18} />
+      <span>{item.file.name}</span>
+    </div>
+  )
+}
 
 const permissions = [
   ['read-only', '只读', '仅查看文件，限制写入和联网'],
@@ -98,7 +120,8 @@ export default function Chat({
     [jump, setJump] = useState(false),
     [retry, setRetry] = useState(0)
   const [text, setText] = useState(() => saved('draft:' + host.id + sid, '')),
-    [images, setImages] = useState<string[]>([])
+    [attachments, setAttachments] = useState<Attachment[]>([])
+  const [uploading, setUploading] = useState('')
   const [models, setModels] = useState<Model[]>([]),
     [model, setModel] = useState(''),
     [effort, setEffort] = useState('')
@@ -256,15 +279,20 @@ export default function Chat({
     },
     [draft],
   )
-  async function attach(list: File[]) {
-    try {
-      const items = await Promise.all(list.map(fileData))
-      if (items.concat(images).join('').length > 32 * 1024 * 1024)
-        throw new Error('本次附件总量过大，请分开上传')
-      setImages((prev) => prev.concat(items))
-    } catch (e: any) {
-      notify(e.message)
-    }
+  function attach(list: File[]) {
+    if (busy) return
+    setAttachments((prev) => {
+      let remaining = 24 * 1024 * 1024 - prev.reduce((n, a) => n + (a.image ? a.file.size : 0), 0)
+      return prev.concat(
+        list.map((file) => {
+          const image =
+            /^image\/(png|jpeg|webp|gif)$/.test(file.type) &&
+            file.size <= Math.min(remaining, 16 * 1024 * 1024)
+          if (image) remaining -= file.size
+          return { file, image }
+        }),
+      )
+    })
   }
   const active = !!live.turn
   async function choosePermission(mode?: Permission) {
@@ -296,16 +324,31 @@ export default function Chat({
   const options = popup === 'slash' ? slashMenu(text, commandState) : []
   const selected = Math.min(highlight, options.length - 1)
   const send = async (body: string, planning: boolean) => {
-    if (busy || (!body.trim() && !images.length)) return
+    if (busy || (!body.trim() && !attachments.length)) return
     setBusy(true)
     setPopup('')
-    const message = { id: ++nextMessage.current, text: body.trim(), attachments: images.length }
-    if (sid) setPending((items) => [...items, message])
+    const message = { id: ++nextMessage.current, text: body.trim(), attachments: attachments.length }
     try {
+      const images: string[] = []
+      const paths: string[] = []
+      for (const item of attachments) {
+        if (item.image) images.push(await fileData(item.file))
+        else {
+          const progress = (percent: number) =>
+            setUploading(`正在传到 ${host.name} · ${item.file.name} · ${percent}%`)
+          progress(0)
+          item.path ??= await uploadFile(host.id, item.file, progress)
+          paths.push(item.path)
+        }
+      }
+      setUploading('')
+      if (paths.length)
+        message.text = [message.text, '附件路径：\n' + paths.join('\n')].filter(Boolean).join('\n\n')
+      if (sid) setPending((items) => [...items, message])
       const result = await api(active ? 'steer' : newPermission ? 'sendWithPermissions' : 'send', {
         permission: newPermission,
         ...scope,
-        text: body,
+        text: paths.length ? message.text : body,
         images,
         cwd,
         turn: live.turn,
@@ -317,7 +360,7 @@ export default function Chat({
       refresh()
       if (!alive.current) return
       setText('')
-      setImages([])
+      setAttachments([])
       if (result.new) {
         save('plan:' + host.id + result.new.id, planning)
         setPlan(false)
@@ -331,6 +374,7 @@ export default function Chat({
       setPending((items) => items.filter((item) => item.id !== message.id))
       notify(e.message)
     } finally {
+      setUploading('')
       setBusy(false)
     }
   }
@@ -362,8 +406,8 @@ export default function Chat({
       notify('/' + name + ' 需要单独使用')
       return
     }
-    if (images.length && ['goal', 'new', 'settings', 'fork'].includes(name)) {
-      notify('请先发送或移除已添加的图片')
+    if (attachments.length && ['goal', 'new', 'settings', 'fork'].includes(name)) {
+      notify('请先发送或移除已添加的附件')
       return
     }
     setPopup('')
@@ -586,6 +630,10 @@ export default function Chat({
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault()
+              if ([...e.dataTransfer.items].some((item) => item.webkitGetAsEntry?.()?.isDirectory)) {
+                notify('暂不支持文件夹，请先打包或单独添加文件')
+                return
+              }
               void attach([...e.dataTransfer.files])
             }}
           >
@@ -636,20 +684,26 @@ export default function Chat({
                 ))}
               </div>
             )}
-            {images.length > 0 && (
+            {attachments.length > 0 && (
               <div className="attachments">
-                {images.map((img, i) => (
+                {attachments.map((item, i) => (
                   <div key={i}>
-                    <img src={img} />
+                    <AttachmentPreview item={item} />
                     <button
                       className="icon"
-                      title="移除图片"
-                      onClick={() => setImages(images.filter((_, j) => j !== i))}
+                      disabled={busy}
+                      title={'移除 ' + item.file.name}
+                      onClick={() => setAttachments(attachments.filter((_, j) => j !== i))}
                     >
                       <X />
                     </button>
                   </div>
                 ))}
+                {attachments.some((item) => !item.image) && (
+                  <small role="status">
+                    {uploading || `发送时将文件副本保存到 ${host.name} 的临时目录`}
+                  </small>
+                )}
               </div>
             )}
             <textarea
@@ -667,8 +721,8 @@ export default function Chat({
                   : plan
                     ? '描述要规划的任务…'
                     : sid
-                      ? '发消息给 Codex，输入 / 查看命令'
-                      : '描述任务、粘贴图片，或输入 / 查看命令'
+                      ? '发消息、拖入文件，输入 / 查看命令'
+                      : '描述任务、添加附件，或输入 / 查看命令'
               }
               onFocus={() => setPopup('')}
               onBlur={() => setPopup((current) => (current === 'slash' ? '' : current))}
@@ -715,7 +769,6 @@ export default function Chat({
               <input
                 ref={files}
                 type="file"
-                accept="image/png,image/jpeg,image/webp,image/gif"
                 multiple
                 hidden
                 onChange={(e) => {
@@ -723,7 +776,12 @@ export default function Chat({
                   e.target.value = ''
                 }}
               />
-              <button className="icon attach" title="添加图片" onClick={() => files.current?.click()}>
+              <button
+                className="icon attach"
+                title="添加文件或图片"
+                disabled={busy}
+                onClick={() => files.current?.click()}
+              >
                 <Plus />
               </button>
               <button
@@ -853,11 +911,11 @@ export default function Chat({
                   <Square size={13} fill="currentColor" />
                 </button>
               )}
-              {(!active || text || images.length > 0) && (
+              {(!active || text || attachments.length > 0) && (
                 <button
                   className="send"
                   title={active ? '补充消息' : '发送'}
-                  disabled={busy || (!text.trim() && !images.length)}
+                  disabled={busy || (!text.trim() && !attachments.length)}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={submit}
                 >

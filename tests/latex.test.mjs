@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -19,6 +20,14 @@ function render(text) {
   assert.doesNotMatch(html, /katex-error/)
   return html
 }
+
+test('boxed formulas use the same KaTeX build for layout and styling', () => {
+  const require = createRequire(import.meta.url)
+  const renderer = createRequire(require.resolve('rehype-katex'))
+  assert.equal(renderer.resolve('katex'), require.resolve('katex'))
+  const html = render(String.raw`\[\boxed{G_d(f)=A_d(f)e^{j\theta_d(f)}}\]`)
+  assert.match(html, /fbox/)
+})
 
 test('Codex inline delimiters work next to Chinese text, other formulas and dollar math', () => {
   const html = render(String.raw`速度 \(v=\frac{x}{t}\)，\(\alpha\)\(\beta\) 和 $y_1$。`)

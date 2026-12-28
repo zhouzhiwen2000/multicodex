@@ -1,6 +1,6 @@
 {
   "name": "multicodex",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "highlight.js": "^11.13.0",
-    "katex": "^0.19.2",
+    "katex": "0.16.47",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
