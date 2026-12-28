@@ -29,6 +29,20 @@ test('file links survive Markdown parsing, URL encoding and line anchors', () =>
   assert.equal(link('src/main.tsx:18:2'), 'src/main.tsx')
 })
 
+test('resolve sandbox downloads as absolute paths only in links', () => {
+  assert.equal(link('sandbox:/mnt/data/测试%20报告%23A.pdf#page=2'), '/mnt/data/测试 报告#A.pdf')
+  assert.equal(link('sandbox:/home/user/file.zip'), '/home/user/file.zip')
+  assert.equal(messageUrl('sandbox:/mnt/data/test.png', 'src'), '')
+  for (const url of [
+    'sandbox://server/share',
+    'sandbox:/%5Cserver/share',
+    'sandbox:javascript:alert(1)',
+    'sandbox:relative',
+    'sandbox:/mnt/data/%00',
+  ])
+    assert.equal(link(url), '')
+})
+
 test('reject unsafe schemes and network shares, keep web links', () => {
   for (const url of ['javascript:alert(1)', 'file://server/share', '//server/share', 'data:text/html,x'])
     assert.equal(link(url), '')
