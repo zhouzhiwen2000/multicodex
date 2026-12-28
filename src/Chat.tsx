@@ -24,7 +24,7 @@ import { CommandMenu } from './CommandMenu'
 import { effortLabel } from './effort'
 import { GoalDialog, goalStatus } from './GoalDialog'
 import { parseCommand, slashMenu, type Command } from './slash'
-import { Approval, Streaming, Timeline } from './Messages'
+import { Approval, LinkContext, Streaming, Timeline } from './Messages'
 import {
   api,
   fileData,
@@ -434,19 +434,21 @@ export default function Chat({
                 </div>
               )
             )}
-            <Timeline
-              scope={scope}
-              rows={displayRows}
-              showTools={prefs.showTools}
-              reply={reply}
-              fork={fork}
-            />
-            {pending && (
-              <article className="message user">
-                <div className="bubble">{pending}</div>
-              </article>
-            )}
-            {live.delta && last?.text !== live.delta && <Streaming value={live.delta} />}
+            <LinkContext.Provider value={{ host: host.id, cwd: thread?.cwd || cwd, notify }}>
+              <Timeline
+                scope={scope}
+                rows={displayRows}
+                showTools={prefs.showTools}
+                reply={reply}
+                fork={fork}
+              />
+              {pending && (
+                <article className="message user">
+                  <div className="bubble">{pending}</div>
+                </article>
+              )}
+              {live.delta && last?.text !== live.delta && <Streaming value={live.delta} />}
+            </LinkContext.Provider>
             {live.plan?.length ? (
               <div className="plan">
                 {live.plan.map((p, i) => (

@@ -1,4 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import math from 'remark-math'
@@ -25,6 +34,7 @@ import {
 import { api, type Prompt, type Row } from './api'
 import { questionAndAnswer, submittedAnswers } from './answers'
 import { normalizeLatex } from './latex'
+import { fileTarget, messageUrl } from './links'
 import 'katex/dist/katex.min.css'
 import 'highlight.js/styles/github.css'
 
@@ -61,10 +71,52 @@ function Code({ children }: { children?: ReactNode }) {
     </div>
   )
 }
+export const LinkContext = createContext({ host: '', cwd: '', notify: (_message: string) => {} })
+
+function MessageLink({ href = '', children }: { href?: string; children?: ReactNode }) {
+  const { host, cwd, notify } = useContext(LinkContext)
+  if (/^https?:\/\//i.test(href))
+    return (
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    )
+  const path = fileTarget(href)
+  if (!path) return <code>{children}</code>
+  type Bridge = {
+    pywebview?: { api?: { reveal_path?: (path: string, host: string, cwd: string) => Promise<string> } }
+  }
+  const remote = host.startsWith('ssh:')
+  const open = async () => {
+    const reveal = (window as Window & Bridge).pywebview?.api?.reveal_path
+    try {
+      if (remote || !reveal) {
+        await navigator.clipboard.writeText(path)
+        notify(remote ? '已复制 SSH 远程路径' : '已复制文件路径')
+        return
+      }
+      const error = await reveal(path, host, cwd)
+      if (error) notify(error)
+    } catch {
+      notify('无法打开路径 · ' + path)
+    }
+  }
+  return (
+    <button
+      className="file-link"
+      title={(remote ? '复制远程路径' : '在文件管理器中打开') + ' · ' + path}
+      onClick={open}
+    >
+      {children}
+    </button>
+  )
+}
+
 const Rich = memo(function Rich({ text }: { text: string }) {
   return (
     <div className="markdown">
       <Markdown
+        urlTransform={messageUrl}
         remarkPlugins={[gfm, math]}
         rehypePlugins={[
           [katex, { strict: false, trust: false }],
@@ -72,14 +124,7 @@ const Rich = memo(function Rich({ text }: { text: string }) {
         ]}
         components={{
           pre: Code,
-          a: ({ children, href }) =>
-            href?.match(/^https?:\/\//) ? (
-              <a href={href} target="_blank" rel="noreferrer">
-                {children}
-              </a>
-            ) : (
-              <code>{children}</code>
-            ),
+          a: MessageLink,
           img: ({ alt, src }) =>
             typeof src === 'string' && src.startsWith('https://') ? (
               <a href={src} target="_blank" rel="noreferrer">

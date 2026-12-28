@@ -861,7 +861,15 @@ main:has(> .window-controls) :is(.brand, header) button {
 .markdown li {
   margin: 4px 0;
 }
-.markdown a {
+.markdown .file-link {
+  display: inline;
+  white-space: normal;
+  text-align: inherit;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}
+.markdown a,
+.markdown .file-link {
   color: var(--blue);
   text-underline-offset: 3px;
 }

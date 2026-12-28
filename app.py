@@ -4,6 +4,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,63 @@ from contextlib import suppress
 from pathlib import Path
 
 import server
+
+
+def local_path(target, host, cwd):
+    """Resolve only local paths or paths on a known WSL distribution."""
+    if not target or any(ord(c) < 32 for c in target):
+        raise ValueError("无效的文件路径")
+    if host.startswith("ssh:"):
+        raise ValueError("SSH 文件位于远程主机")
+    if os.name == "nt":
+        target = target.replace("\\", "/")
+        cwd = cwd.removeprefix("\\\\?\\").replace("\\", "/")
+        if not re.match(r"^(?:[a-zA-Z]:)?/", target):
+            target = cwd.rstrip("/") + "/" + target
+        if target.startswith("//") or '"' in target:
+            raise ValueError("不支持网络共享路径")
+        if re.match(r"^/[A-Za-z]:/", target):
+            target = target[1:]
+        if target.startswith("/") and host.startswith("wsl:"):
+            distro = host[4:]
+            if distro not in server.distros():
+                raise ValueError("WSL 发行版不可用")
+            drive = re.match(r"^/mnt/([a-zA-Z])(?:/|$)", target)
+            if drive:
+                target = drive[1] + ":/" + target[drive.end():]
+            else:
+                target = "//wsl.localhost/" + distro + target
+        if ":" in target[2:] or not (
+            re.match(r"^[A-Za-z]:/", target) or target.startswith("//wsl.localhost/")
+        ):
+            raise ValueError("请使用完整的本机路径")
+    path = Path(cwd) / target
+    if not path.is_absolute():
+        raise ValueError("无法确定文件所在目录")
+    return Path(os.path.normpath(path))
+
+
+def reveal_path(target, host, cwd):
+    try:
+        path = local_path(target, host, cwd)
+        folder = path.is_dir()
+        if not folder and not path.is_file():
+            return "文件或目录不存在，可能已移动"
+        if os.name == "nt":
+            if folder:
+                os.startfile(path, "explore")
+            else:
+                exe = Path(os.environ["WINDIR"]) / "explorer.exe"
+                subprocess.Popen(f'"{exe}" /select,"{path}"', executable=str(exe))
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", *([] if folder else ["-R"]), str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path if folder else path.parent)])
+        return ""
+    except ValueError as err:
+        return str(err)
+    except OSError:
+        return "无法在文件管理器中打开此路径"
 
 
 def environment():
@@ -190,6 +248,7 @@ def desktop(port=server.PORT, smoke=False):
         text_select=True,
         zoomable=True,
     )
+    window.expose(reveal_path)
     if os.name == "nt":
         import windows_frame
 
