@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { CommandMenu } from './CommandMenu'
 import { effortLabel } from './effort'
+import { reconcilePending, type PendingMessage } from './pending'
 import { GoalDialog, goalStatus } from './GoalDialog'
 import { parseCommand, slashMenu, type Command } from './slash'
 import { Approval, LinkContext, Streaming, Timeline } from './Messages'
@@ -99,7 +100,8 @@ export default function Chat({
   const [popup, setPopup] = useState(''),
     [modelErr, setModelErr] = useState(''),
     [path, setPath] = useState(cwd)
-  const [pending, setPending] = useState('')
+  const [pending, setPending] = useState<PendingMessage[]>([])
+  const nextMessage = useRef(0)
   const box = useRef<HTMLDivElement>(null),
     scroll = useRef<HTMLDivElement>(null),
     input = useRef<HTMLTextAreaElement>(null),
@@ -144,7 +146,7 @@ export default function Chat({
       scroll.current.scrollTop = scroll.current.scrollHeight - keep.current
       keep.current = 0
     } else if (sticky.current) toBottom()
-  }, [rows, live.delta, toBottom])
+  }, [rows, pending, live.delta, toBottom])
   useLayoutEffect(() => {
     const e = input.current
     if (e) {
@@ -181,6 +183,8 @@ export default function Chat({
             earlier.current = boundary >= 0 ? loaded.current.slice(0, boundary) : []
           }
           if (!earlier.current.length) setBefore(page.before)
+          const previous = loaded.current
+          setPending((items) => reconcilePending(items, previous, page.rows))
           loaded.current = earlier.current.concat(page.rows)
           setRows(loaded.current)
           first.current = page.before
@@ -212,9 +216,6 @@ export default function Chat({
       document.removeEventListener('visibilitychange', wake)
     }
   }, [sid, retry])
-  useEffect(() => {
-    if (pending && rows.some((r) => r.role === 'user' && r.text === pending)) setPending('')
-  }, [rows, pending])
   async function loadOlder() {
     setOlder(true)
     try {
@@ -261,6 +262,8 @@ export default function Chat({
     if (busy || (!body.trim() && !images.length)) return
     setBusy(true)
     setPopup('')
+    const message = { id: ++nextMessage.current, text: body.trim(), attachments: images.length }
+    if (sid) setPending((items) => [...items, message])
     try {
       const result = await api(active ? 'steer' : 'send', {
         ...scope,
@@ -275,7 +278,6 @@ export default function Chat({
       save(draft, '')
       refresh()
       if (!alive.current) return
-      setPending(body.trim())
       setText('')
       setImages([])
       if (result.new) {
@@ -288,6 +290,7 @@ export default function Chat({
       toBottom()
       requestNow.current()
     } catch (e: any) {
+      setPending((items) => items.filter((item) => item.id !== message.id))
       notify(e.message)
     } finally {
       setBusy(false)
@@ -444,11 +447,11 @@ export default function Chat({
                 reply={reply}
                 fork={fork}
               />
-              {pending && (
-                <article className="message user">
-                  <div className="bubble">{pending}</div>
+              {pending.map((message) => (
+                <article className="message user" key={message.id}>
+                  <div className="bubble">{message.text || `[图片 × ${message.attachments}]`}</div>
                 </article>
-              )}
+              ))}
               {live.delta && last?.text !== live.delta && <Streaming value={live.delta} />}
             </LinkContext.Provider>
             {live.plan?.length ? (
