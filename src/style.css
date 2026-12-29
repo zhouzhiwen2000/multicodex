@@ -397,9 +397,74 @@ aside.hidden,
   background: var(--tint);
 }
 .new-chat {
+  display: flex;
+  gap: 7px;
   margin: 16px 3px 10px;
   height: 39px;
   flex-shrink: 0;
+}
+.new-chat .primary {
+  flex: 1;
+}
+.new-chat button {
+  font-size: 13px;
+  padding: 0 10px;
+}
+.project-dialog header span {
+  color: var(--muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 48%;
+}
+.project-dialog .filters {
+  margin: 4px 0 16px;
+}
+.project-dialog form label {
+  display: block;
+  margin-bottom: 6px;
+}
+.project-dialog label input {
+  margin-top: 6px;
+}
+.project-dialog input {
+  color: var(--ink);
+  min-width: 0;
+}
+.folder-path,
+.folder-list > div {
+  display: flex;
+  gap: 6px;
+}
+.folder-list {
+  border: 1px solid var(--line);
+  margin-top: 8px;
+  border-radius: 10px;
+  font-size: 13px;
+  max-height: 24dvh;
+  overflow: auto;
+  padding: 0 5px 5px;
+}
+.folder-list > div {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.folder-list button {
+  padding: 7px 8px;
+}
+.folder-list > button {
+  width: 100%;
+  justify-content: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.project-preview {
+  overflow-wrap: anywhere;
 }
 .search,
 .filters,

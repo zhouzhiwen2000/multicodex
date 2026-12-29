@@ -25,6 +25,7 @@ import {
   MessageCircleQuestion,
   MessageSquare,
   FolderClosed,
+  FolderPlus,
   CircleAlert,
 } from 'lucide-react'
 import {
@@ -40,6 +41,7 @@ import {
   type Prefs,
 } from './api'
 import { Settings } from './Settings'
+import { ProjectDialog } from './ProjectDialog'
 import { WindowControls } from './WindowControls'
 import Chat from './Chat'
 import './style.css'
@@ -154,6 +156,9 @@ function Workspace({
   const [view, setView] = useSaved<'project' | 'session'>(key + '/view', 'session')
   const [pins, setPins] = useSaved<Record<string, boolean>>(key + '/pins', {})
   const [groups, setGroups] = useSaved<Record<string, boolean>>(key + '/groups', {})
+  const [added, setAdded] = useSaved<string[]>(key + '/projects', [])
+  const [projectDialog, setProjectDialog] = useState(false)
+  const sessions = useRef<HTMLDivElement>(null)
   const [th, setTh] = useState<Thread>(),
     [cwd, setCwd] = useState('')
   const [setup, ready] = useState(false),
@@ -269,7 +274,9 @@ function Workspace({
       notify(e.message)
     }
   }
-  const projects = [...new Set(data.items.filter((t) => !t.archived && t.cwd).map((t) => t.cwd))]
+  const projects = [
+    ...new Set([...added, ...data.items.filter((t) => !t.archived && t.cwd).map((t) => t.cwd)]),
+  ]
   const filtered = data.items.filter(
     (t) =>
       !!t.archived === arch &&
@@ -277,6 +284,10 @@ function Workspace({
   )
   const regular = filtered.filter((t) => !pinned(t) || arch)
   const byProject = new Map<string, Thread[]>()
+  if (!arch) {
+    for (const path of added)
+      if (path.toLowerCase().includes(search.trim().toLowerCase())) byProject.set(path, [])
+  }
   for (const t of filtered) {
     if (!byProject.has(t.cwd)) byProject.set(t.cwd, [])
     byProject.get(t.cwd)!.push(t)
@@ -349,7 +360,7 @@ function Workspace({
           </button>
         </div>
       )
-    if (!filtered.length)
+    if (!filtered.length && (view === 'session' || !byProject.size))
       return (
         <div className="center">{search ? '没有匹配的会话' : arch ? '没有已归档会话' : '没有会话'}</div>
       )
@@ -369,7 +380,7 @@ function Workspace({
                 const open = !!search || (groups[dir] ?? (i === 0 || th?.cwd === dir))
                 const id = 'dir:' + dir
                 return (
-                  <div className="project" key={dir}>
+                  <div className="project" key={dir} data-project={dir}>
                     <div className="project-head">
                       <button title={dir} onClick={() => setGroups({ ...groups, [dir]: !open })}>
                         <ChevronRight size={14} className={open ? 'down' : ''} />
@@ -390,9 +401,24 @@ function Workspace({
                       >
                         <Plus />
                       </button>
+                      {!items.length && (
+                        <button
+                          className="icon"
+                          title="从列表移除，不删除文件夹"
+                          onClick={() => setAdded(added.filter((path) => path !== dir))}
+                        >
+                          <X />
+                        </button>
+                      )}
                     </div>
                     {open && (
                       <div className="nested">
+                        {!items.length && (
+                          <button className="textbtn showmore" onClick={() => choose(undefined, dir)}>
+                            <SquarePen size={14} />
+                            新建会话
+                          </button>
+                        )}
                         {items.slice(0, limit[id] || 6).map(link)}
                         {items.length > (limit[id] || 6) && (
                           <button
@@ -414,6 +440,29 @@ function Workspace({
   const collapse = () => (innerWidth <= 760 ? drawer(!mobile) : toggle(!panel))
   return (
     <>
+      {projectDialog && (
+        <ProjectDialog
+          host={host}
+          home={data.home}
+          current={th?.cwd || cwd}
+          close={() => setProjectDialog(false)}
+          done={(dir) => {
+            setProjectDialog(false)
+            setAdded([dir, ...added.filter((path) => path !== dir)])
+            setGroups({ ...groups, [dir]: true })
+            setView('project')
+            find('')
+            choose(undefined, dir)
+            requestAnimationFrame(() => {
+              const entries = sessions.current?.querySelectorAll<HTMLElement>('[data-project]')
+              Array.from(entries ?? [])
+                .find((entry) => entry.dataset.project === dir)
+                ?.scrollIntoView({ block: 'nearest' })
+              document.querySelector('textarea')?.focus()
+            })
+          }}
+        />
+      )}
       {mobile && <div className="scrim" onClick={() => drawer(false)} />}
       <aside className={(panel ? '' : 'hidden ') + (mobile ? 'mobile' : '')}>
         <div className="brand">
@@ -425,12 +474,23 @@ function Workspace({
           </button>
         </div>
         <HostTabs hosts={hosts} value={key} select={setHid} />
-        <button className="primary new-chat" title="新建会话 (Alt+N)" onClick={newChat}>
-          <SquarePen size={17} />
-          新建会话
-          <span className="spacer" />
-          <kbd>Alt N</kbd>
-        </button>
+        <div className="new-chat">
+          <button className="primary" title="新建会话 (Alt+N)" onClick={newChat}>
+            <SquarePen size={17} />
+            新建会话
+            <span className="spacer" />
+            <kbd>Alt N</kbd>
+          </button>
+          <button
+            className="secondary"
+            title="新建项目"
+            disabled={!setup}
+            onClick={() => setProjectDialog(true)}
+          >
+            <FolderPlus />
+            新建项目
+          </button>
+        </div>
         <div className="search">
           <Search size={17} />
           <input
@@ -483,7 +543,7 @@ function Workspace({
             </button>
           </div>
         )}
-        <div className="sessions" onScroll={() => setMenu(undefined)}>
+        <div className="sessions" ref={sessions} onScroll={() => setMenu(undefined)}>
           {sidebar()}
         </div>
         <div className="side-foot">
@@ -566,6 +626,7 @@ function Workspace({
             compact={() => th && operate(th, 'compact')}
             rename={() => setRename(th)}
             newChat={newChat}
+            newProject={() => setProjectDialog(true)}
             settings={settings}
             notify={notify}
           />

@@ -26,6 +26,18 @@ def discard_upload(key):
         path.parent.rmdir()
 
 
+def valid_leaf(name):
+    if not isinstance(name, str) or not name or name in (".", ".."):
+        return False
+    if any(c in "/\\:" or ord(c) < 32 for c in name):
+        return False
+    if os.name != "nt":
+        return True
+    if hasattr(os.path, "isreserved"):
+        return not os.path.isreserved(name)
+    return not Path(name).is_reserved() and not name.endswith((" ", "."))
+
+
 def upload(data):
     """Only the target worker chooses the destination. Never accept a client path."""
     now = time.monotonic()
@@ -35,20 +47,7 @@ def upload(data):
     key = data.get("id")
     if key is None:
         name, size = data.get("name"), data.get("size")
-        if (
-            not isinstance(name, str)
-            or not name
-            or name in (".", "..")
-            or any(c in "/\\:" or ord(c) < 32 for c in name)
-            or (
-                os.name == "nt"
-                and (
-                    os.path.isreserved(name)
-                    if hasattr(os.path, "isreserved")
-                    else Path(name).is_reserved() or name.endswith((" ", "."))
-                )
-            )
-        ):
+        if not valid_leaf(name):
             raise ValueError("附件名称无效，请重命名后重试")
         if type(size) is not int or size < 0 or len(uploads) >= 16:
             raise ValueError("附件大小无效或同时上传的文件过多")
@@ -88,11 +87,50 @@ def upload(data):
         raise
 
 
+def project_folder(data):
+    raw = data.get("path", "")
+    if not isinstance(raw, str) or not raw or "\x00" in raw:
+        raise ValueError("请填写文件夹路径")
+    if raw == "~" or raw.startswith("~/"):
+        raw = str(Path.home()) + raw[1:]
+    folder = Path(raw)
+    if not folder.is_absolute() or (
+        os.name == "nt" and raw.replace("\\", "/").startswith("//")
+    ):
+        raise ValueError("请使用当前环境的本地绝对路径")
+    if not folder.is_dir():
+        raise ValueError("文件夹不存在或无法访问")
+    folder = folder.resolve(strict=True)
+    if data["op"] == "projectFolders":
+        with os.scandir(folder) as entries:
+            names = sorted(
+                (e.name for e in entries if not e.name.startswith(".") and e.is_dir()),
+                key=str.casefold,
+            )
+        return dict(path=str(folder), parent=str(folder.parent), folders=names)
+    if data["op"] == "createProject":
+        name = data.get("name")
+        if not valid_leaf(name) or name != name.strip():
+            raise ValueError("请输入有效的项目名称，不能包含路径或首尾空格")
+        folder = folder / name
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            raise ValueError(
+                "同名文件或文件夹已存在，请更换名称或打开已有文件夹"
+            ) from None
+        except PermissionError:
+            raise ValueError("没有在此位置创建项目的权限") from None
+    return str(folder)
+
+
 def dispatch(data):
     op = data["op"]
     sid = data.get("sid")
     if op == "upload":
         return upload(data)
+    if op in ("projectFolders", "createProject", "openProject"):
+        return project_folder(data)
     if op == "activity":
         with runtime.lock:
             return bool(

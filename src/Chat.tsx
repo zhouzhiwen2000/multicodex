@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ChevronDown,
   Folder,
+  FolderPlus,
   GitBranch,
   LoaderCircle,
   Square,
@@ -86,6 +87,7 @@ type Props = {
   compact: () => void
   rename: () => void
   newChat: () => void
+  newProject: () => void
   settings: () => void
   notify: (s: string) => void
 }
@@ -104,6 +106,7 @@ export default function Chat({
   compact,
   rename,
   newChat,
+  newProject,
   settings,
   notify,
 }: Props) {
@@ -165,7 +168,10 @@ export default function Chat({
     }
   }, [])
   useEffect(() => {
-    if (!sid) setPath(cwd)
+    if (!sid) {
+      setPath(cwd)
+      setNewPermission(undefined)
+    }
   }, [cwd, sid])
   useEffect(() => {
     const el = box.current
@@ -665,6 +671,16 @@ export default function Chat({
                   />
                   <button className="primary">选择</button>
                 </form>
+                <button
+                  className="pick blue"
+                  onClick={() => {
+                    setPopup('')
+                    newProject()
+                  }}
+                >
+                  <FolderPlus size={16} />
+                  新建项目
+                </button>
                 {projects.map((p) => (
                   <button
                     key={p}
