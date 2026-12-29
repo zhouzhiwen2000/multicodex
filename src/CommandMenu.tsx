@@ -3,6 +3,8 @@ import {
   ClipboardList,
   Target,
   Boxes,
+  Puzzle,
+  Globe,
   Gauge,
   SquarePen,
   Pencil,
@@ -17,6 +19,8 @@ import type { Command } from './slash'
 const icons = {
   plan: ClipboardList,
   goal: Target,
+  plugins: Puzzle,
+  browser: Globe,
   model: Boxes,
   effort: Gauge,
   new: SquarePen,

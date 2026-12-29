@@ -44,6 +44,11 @@ for path in (
 ):
     destination = "dist" if path == "dist" else str(Path(path).parent)
     args.extend(["--add-data", str(root / path) + ":" + destination])
+if sys.platform == "win32":
+    # Keep the stdio MCP distribution private, outside the served dist/ tree.
+    for package in ("@playwright/mcp", "playwright", "playwright-core"):
+        folder = Path("node_modules") / package
+        args.extend(["--add-data", str(root / folder) + ":" + str(folder)])
 if sys.platform == "darwin":
     args.extend(["--osx-bundle-identifier", "com.zhouzhiwen2000.multicodex"])
 subprocess.run([*args, str(root / "app.py")], check=True)

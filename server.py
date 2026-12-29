@@ -92,6 +92,7 @@ def command(h):
             "-B",
             "-c",
             BOOT,
+            str(ROOT),
         ]
     # Fixed script only. No user input is interpolated into a remote shell.
     script = (

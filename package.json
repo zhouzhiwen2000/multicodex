@@ -1,6 +1,6 @@
 {
   "name": "multicodex",
-  "version": "0.2.14",
+  "version": "0.2.15",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -13,6 +13,7 @@
     "format": "prettier --write src index.html vite.config.ts tsconfig.json"
   },
   "dependencies": {
+    "@playwright/mcp": "0.0.88",
     "highlight.js": "^11.13.0",
     "katex": "0.16.47",
     "lucide-react": "^1.96.0",

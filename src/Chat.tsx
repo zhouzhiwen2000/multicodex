@@ -20,9 +20,12 @@ import {
   ChevronRight,
   Server,
   ShieldCheck,
+  Puzzle,
   FileText,
   Target,
 } from 'lucide-react'
+import { PluginPicker } from './PluginPicker'
+import { edgePrompt, pluginQuery, insertPlugin } from './plugins'
 import { CommandMenu } from './CommandMenu'
 import { effortLabel } from './effort'
 import { reconcilePending, type PendingMessage } from './pending'
@@ -131,6 +134,7 @@ export default function Chat({
   const [plan, setPlan] = useSaved('plan:' + host.id + sid, false)
   const [goalDialog, setGoalDialog] = useState<{ initial: string; fromMenu: boolean }>()
   const [highlight, setHighlight] = useState(0)
+  const [pluginSearch, setPluginSearch] = useState<string>()
   const [popup, setPopup] = useState(''),
     [modelErr, setModelErr] = useState(''),
     [path, setPath] = useState(cwd)
@@ -326,7 +330,7 @@ export default function Chat({
       setBusy(false)
     }
   }
-  const commandState = { thread: !!sid, active, plan }
+  const commandState = { thread: !!sid, active, plan, windows: host.kind === 'windows' }
   const options = popup === 'slash' ? slashMenu(text, commandState) : []
   const selected = Math.min(highlight, options.length - 1)
   const send = async (body: string, planning: boolean) => {
@@ -355,6 +359,7 @@ export default function Chat({
         permission: newPermission,
         ...scope,
         text: paths.length ? message.text : body,
+        browser: host.kind === 'windows' && body.includes(edgePrompt.trim()),
         images,
         cwd,
         turn: live.turn,
@@ -408,7 +413,7 @@ export default function Chat({
       notify('当前会话状态下无法使用 /' + name)
       return
     }
-    if (argument && name !== 'goal' && name !== 'plan') {
+    if (argument && name !== 'goal' && name !== 'plan' && name !== 'browser') {
       notify('/' + name + ' 需要单独使用')
       return
     }
@@ -417,6 +422,19 @@ export default function Chat({
       return
     }
     setPopup('')
+    if (name === 'browser') {
+      if (argument) void send(edgePrompt + argument, plan)
+      else {
+        edit(edgePrompt)
+        input.current?.focus()
+      }
+      return
+    }
+    if (name === 'plugins') {
+      edit('')
+      setPluginSearch('')
+      return
+    }
     if (name === 'goal') {
       setGoalDialog({ initial: argument, fromMenu: true })
       return
@@ -474,6 +492,22 @@ export default function Chat({
   const HostIcon = host.kind === 'wsl' ? Terminal : host.kind === 'ssh' ? Server : Monitor
   return (
     <div className={'dialogue ' + (!sid ? 'welcome' : '')} onClick={() => setPopup('')}>
+      {pluginSearch !== undefined && (
+        <PluginPicker
+          host={host}
+          cwd={cwd}
+          initial={pluginSearch}
+          choose={(item) => {
+            edit(insertPlugin(text, item))
+            setPluginSearch(undefined)
+            requestAnimationFrame(() => input.current?.focus())
+          }}
+          close={() => {
+            setPluginSearch(undefined)
+            requestAnimationFrame(() => input.current?.focus())
+          }}
+        />
+      )}
       {goalDialog && (
         <GoalDialog
           {...scope}
@@ -747,6 +781,12 @@ export default function Chat({
                 edit(value)
                 setHighlight(0)
                 setPopup(slashMenu(value, commandState).length ? 'slash' : '')
+                if (
+                  !(e.nativeEvent as InputEvent).isComposing &&
+                  value.endsWith('@') &&
+                  pluginQuery(value) === ''
+                )
+                  setPluginSearch('')
               }}
               onPaste={(e) => {
                 if (e.clipboardData.files.length) {
@@ -799,6 +839,17 @@ export default function Chat({
                 onClick={() => files.current?.click()}
               >
                 <Plus />
+              </button>
+              <button
+                className="icon"
+                title="选择插件 (@)"
+                disabled={busy}
+                onClick={() => {
+                  setPopup('')
+                  setPluginSearch(pluginQuery(text) ?? '')
+                }}
+              >
+                <Puzzle />
               </button>
               <button
                 className={'mode ' + (plan ? 'chosen' : '')}

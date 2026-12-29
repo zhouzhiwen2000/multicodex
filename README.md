@@ -18,6 +18,8 @@ MultiCodex 在独立的桌面窗口中管理本机、WSL 和 SSH Linux 的 Codex
 - 环境标签放不下时，可用滚轮或触控板横向浏览，或点击右侧下拉箭头，按名称、SSH 地址或端口搜索。聚焦标签后用左右方向键切换，Home 和 End 跳到首尾。
 - `Ctrl K` 搜索标题、项目路径或会话 ID。`Alt N` 新建会话。输入框支持粘贴、拖入和选择图片。
 - 在输入框开头输入 `/` 查看可用命令，继续输入可筛选。用 ↑ ↓ 选择，Enter 或 Tab 确认，Esc 收起。`/plan` 切换计划模式，`/plan 任务` 直接以计划模式发送。`/goal` 打开目标管理，`/goal 目标内容` 预填目标。确认启动后 Codex 会自动执行，支持预算、暂停、继续和清除。需要目标环境的 CLI 支持原生目标接口。
+- 用输入框旁的拼图按钮、单独的 `@` 或 `/plugins` 查看当前环境的已安装插件，选择后随消息发送原生插件引用。插件要求的简单确认会显示在对话中。需要专用客户端授权、登录或复杂表单的插件仍受其运行环境限制。
+- Windows 会话中用 `/browser 打开 https://example.com 并读取标题` 或选择「独立浏览器 · Edge」。需要已安装的 Microsoft Edge 和 Node.js 20+。MultiCodex 用随程序提供的 Playwright MCP 打开独立窗口，按会话在 `%LOCALAPPDATA%\MultiCodex\Edge` 保存浏览器资料。首次访问需自行登录，创建分支时不共享登录状态。它不会接管日常 Edge 标签页，也不会把官方扩展请求转发给独立浏览器。若当前权限禁止工具调用并且不允许弹出审批，可在输入框选择「工作区写入」后再试。
 - 右键会话可置顶、重命名、归档或创建分支。切到项目视图后用图钉固定文件夹。桌面版的置顶、草稿和显示偏好保存在独立的本地 WebView 配置中，与之前的浏览器分开。
 - 在设置里添加 SSH 别名或 `user@host`。主机必须已获 OpenSSH 信任并能通过密钥登录。别名、地址和端口保存在本机。Windows 使用 `%LOCALAPPDATA%\MultiCodex\hosts.json`，macOS 和 Linux 使用 `~/.config/MultiCodex/hosts.json`。
 - WSL 和 SSH 目标需要 Python 3.9+，登录 shell 应能找到 `codex`。读取进程通过标准输入传入，无需安装常驻服务。Pillow 可选，用于生成缩略图。读取压缩日志中的图片副本需要目标环境有 `zstd` 命令。

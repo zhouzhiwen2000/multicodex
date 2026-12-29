@@ -40,6 +40,7 @@ export type Prompt = {
   questions: Question[]
   info: Record<string, unknown>
   call?: string
+  declineOnly?: boolean
 }
 export type Row = {
   key: string

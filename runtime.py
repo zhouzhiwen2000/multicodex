@@ -2,8 +2,10 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import threading
 import uuid
 from concurrent.futures import Future, TimeoutError
@@ -57,6 +59,107 @@ def codex_command():
     raise ValueError("没有找到 Codex CLI，请在这个环境安装并登录 Codex")
 
 
+def windows_runtime_args(cmd, env):
+    """Use the packaged Windows runtime for the desktop's sandboxed MCP kernels."""
+    if (
+        os.name != "nt"
+        or not (Path(cmd[0]).parent / "cua_node/bin/node_repl.exe").is_file()
+    ):
+        return []
+    # Leave explicit user choices and CLI versions without MXC alone.
+    config = Path(env.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml"
+    try:
+        if config.is_file() and re.search(
+            r"(?m)^\s*(?:features\.)?prefer_mxc\s*=", config.read_text(encoding="utf-8")
+        ):
+            return []
+        flags = subprocess.run(
+            cmd + ["features", "list"],
+            env=env,
+            timeout=5,
+            capture_output=True,
+            creationflags=NO_WINDOW,
+        )
+        if flags.returncode == 0 and re.search(
+            rb"(?m)^prefer_mxc\s+[^\r\n]*\sfalse\s*$", flags.stdout
+        ):
+            return ["--enable", "prefer_mxc"]
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        pass
+    return []
+
+
+def edge_server():
+    if os.name != "nt":
+        return None
+    # Source workers are loaded from a stdin bundle; frozen workers have __file__.
+    root = (
+        Path(__file__).resolve().parent
+        if "__file__" in globals()
+        else Path(sys.argv[1])
+    )
+    cli = root / "node_modules/@playwright/mcp/cli.js"
+    node = shutil.which("node.exe", path=os.environ.get("PATH", ""))
+    if not node:
+        codex = shutil.which("codex.exe")
+        if codex:
+            node = Path(codex).parent / "cua_node/bin/node.exe"
+    if not cli.is_file() or not node or not Path(node).is_file():
+        return None
+    return str(node), str(cli)
+
+
+def with_browser(args, root, command):
+    """Set up stdio only. Playwright launches its private Edge on first tool use."""
+    return dict(
+        args,
+        config={
+            **(args.get("config") or {}),
+            "mcp_servers.multicodex_browser": {
+                "command": command[0],
+                "args": [
+                    command[1],
+                    "--browser",
+                    "msedge",
+                    "--sandbox",
+                    "--user-data-dir",
+                    str(root / "profile"),
+                    "--output-dir",
+                    str(root / "output"),
+                ],
+                "disabled_tools": ["browser_run_code_unsafe"],
+                "tools": {"browser_navigate": {"approval_mode": "prompt"}},
+            },
+        },
+    )
+
+
+def plugin_input(text):
+    """Keep the readable mention in the text and supply Codex's typed reference."""
+    seen = set()
+    for label, plugin_id in re.findall(
+        r"\[@([^\]\r\n]{1,100})\]\(plugin://([\w.-]+@[\w.-]+)\)", text
+    ):
+        if plugin_id not in seen:
+            seen.add(plugin_id)
+            yield dict(type="mention", name=label, path="plugin://" + plugin_id)
+
+
+ELICIT = "mcpServer/elicitation/request"
+
+
+def plain_confirmation(params):
+    schema = params.get("requestedSchema")
+    return (
+        params.get("mode") == "form"
+        and isinstance(schema, dict)
+        and schema.get("type") == "object"
+        and schema.get("properties") == {}
+        and not schema.get("required")
+        and bool((params.get("message") or "").strip())
+    )
+
+
 def rpc_answer(method, params, choice, answers):
     if method == "item/tool/requestUserInput":
         if choice == "cancel":
@@ -70,6 +173,14 @@ def rpc_answer(method, params, choice, answers):
         return {"answers": result}
     if choice not in ("accept", "decline", "cancel"):
         raise ValueError("无效的确认选项")
+    if method == ELICIT:
+        if choice == "accept" and not plain_confirmation(params):
+            raise ValueError("请在支持该插件验证方式的客户端中完成操作")
+        return {
+            "action": choice,
+            "content": {} if choice == "accept" else None,
+            "_meta": None,
+        }
     if method == "item/permissions/requestApproval":
         return {
             "permissions": params.get("permissions", {}) if choice == "accept" else {},
@@ -147,6 +258,8 @@ class Runtime:
             )
         except (ValueError, subprocess.TimeoutExpired):
             self.shared = False
+        if not self.shared:
+            cmd = cmd + windows_runtime_args(cmd, env)
         args = ["proxy"] if self.shared else ["--listen", "stdio://"]
         p = subprocess.Popen(
             cmd + ["app-server"] + args,
@@ -176,7 +289,7 @@ class Runtime:
                     "clientInfo": {
                         "name": "multicodex",
                         "title": "MultiCodex",
-                        "version": "0.2.14",
+                        "version": "0.2.15",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -258,6 +371,7 @@ class Runtime:
                     "item/commandExecution/requestApproval",
                     "item/fileChange/requestApproval",
                     "item/permissions/requestApproval",
+                    ELICIT,
                 )
                 and sid
             ):
@@ -363,6 +477,7 @@ class Runtime:
                             key=key,
                             method=method,
                             questions=p.get("questions", []),
+                            declineOnly=method == ELICIT and not plain_confirmation(p),
                             info={
                                 k: p[k]
                                 for k in (
@@ -373,11 +488,24 @@ class Runtime:
                                     "permissions",
                                     "additionalPermissions",
                                     "networkApprovalContext",
+                                    "message",
+                                    "serverName",
+                                    "title",
+                                    "description",
                                 )
                                 if p.get(k)
                             },
                         )
                     )
+                    if method == ELICIT:
+                        metadata = p.get("_meta")
+                        if isinstance(metadata, dict):
+                            info = prompts[-1]["info"]
+                            if metadata.get("tool_name"):
+                                info["工具"] = metadata["tool_name"]
+                            # Only forward the display values, never raw credentials or auth challenges.
+                            if metadata.get("tool_params_display"):
+                                info["参数"] = metadata["tool_params_display"]
             if not prompts and sid in self.async_questions:
                 q = self.async_questions[sid]
                 prompts.append(
@@ -452,6 +580,41 @@ class Runtime:
             del self.requests[k]
         return {}
 
+    def open_thread(self, method, args):
+        command = edge_server()
+        if not command or not os.environ.get("LOCALAPPDATA"):
+            return self.call(method, args)
+        # A new thread gets its id only after start. Save the random profile name,
+        # never cookies or credentials. A fork always gets a separate profile.
+        base = Path(os.environ["LOCALAPPDATA"]) / "MultiCodex" / "Edge"
+        resume = method == "thread/resume"
+        profile = uuid.uuid4().hex
+        if resume:
+            try:
+                profile = uuid.UUID(args["threadId"]).hex
+            except ValueError:
+                return self.call(method, args)
+            link = base / (profile + ".profile")
+            if link.is_file():
+                try:
+                    profile = uuid.UUID(link.read_text(encoding="ascii")).hex
+                except (OSError, ValueError):
+                    # A stale mapping must never break a regular chat.
+                    pass
+        res = self.call(method, with_browser(args, base / profile, command))
+        if not resume:
+            sid = res["thread"]["id"]
+            if re.fullmatch("[a-fA-F0-9-]{36}", sid):
+                try:
+                    base.mkdir(parents=True, exist_ok=True)
+                    (base / (uuid.UUID(sid).hex + ".profile")).write_text(
+                        profile, encoding="ascii"
+                    )
+                except (OSError, ValueError):
+                    # The thread is live; an unwritable marker only prevents profile reuse.
+                    pass
+        return res
+
     def remember(self, res):
         t = res["thread"]
         sid = t["id"]
@@ -477,7 +640,7 @@ class Runtime:
         self.ensure()
         if history(sid).get("running") and not self.shared:
             raise ValueError("原客户端可能仍在执行任务，请等它结束，或从此会话创建分支")
-        res = self.call("thread/resume", {"threadId": sid, "excludeTurns": True})
+        res = self.open_thread("thread/resume", {"threadId": sid, "excludeTurns": True})
         t = res["thread"]
         if t["id"] != sid or (
             r.get("model_provider") and t.get("modelProvider") != r["model_provider"]
@@ -500,7 +663,7 @@ class Runtime:
             args.update(sandbox=mode, approvalPolicy=PERMISSIONS[mode][0])
         if data.get("model"):
             args["model"] = data["model"]
-        res = self.call("thread/start", args)
+        res = self.open_thread("thread/start", args)
         if mode and permission_mode(res) != mode:
             raise ValueError("Codex 未采用所选权限，未发送任务")
         return self.remember(res)
@@ -589,6 +752,45 @@ class Runtime:
                 raise ValueError("任务状态已改变")
             self.call("turn/interrupt", {"threadId": sid, "turnId": turn})
             return {}
+        if op == "plugins":
+            self.ensure()
+            cwd = data.get("cwd")
+            options = {"cwds": [cwd]} if cwd and Path(cwd).is_absolute() else {}
+            try:
+                result = self.call("plugin/installed", options)
+            except ValueError as exc:
+                if not any(
+                    s in str(exc).lower()
+                    for s in (
+                        "method not found",
+                        "unknown method",
+                        "unsupported method",
+                    )
+                ):
+                    raise
+                result = self.call("plugin/list", options)
+            plugins = {}
+            for marketplace in result.get("marketplaces", []):
+                for item in marketplace.get("plugins", []):
+                    if not item.get("installed") or not item.get("id"):
+                        continue
+                    ui = item.get("interface") or {}
+                    ident = item["id"]
+                    plugins[ident] = dict(
+                        id=ident,
+                        name=item["name"],
+                        label=ui.get("displayName") or item["name"],
+                        description=ui.get("shortDescription") or marketplace["name"],
+                        enabled=bool(
+                            item.get("enabled")
+                            and not item.get("disabledReason")
+                            and item.get("availability") != "DISABLED_BY_ADMIN"
+                        ),
+                    )
+            return sorted(
+                plugins.values(),
+                key=lambda p: (not p["enabled"], p["label"].casefold()),
+            )
         if op == "models":
             self.ensure()
             models = self.call("model/list", {"limit": 100}).get("data", [])
@@ -615,9 +817,8 @@ class Runtime:
                     raise ValueError("名称不能为空")
             if op == "fork":
                 args["excludeTurns"] = True
-            res = self.call("thread/" + ("name/set" if op == "rename" else op), args)
-            if op == "fork":
-                return self.remember(res)
+                return self.remember(self.open_thread("thread/fork", args))
+            self.call("thread/" + ("name/set" if op == "rename" else op), args)
             if op == "archive":
                 self.attached.pop(sid, None)
                 self.permissions.pop(sid, None)
@@ -629,6 +830,7 @@ class Runtime:
             raise ValueError("未知操作")
         text = data.get("text", "").strip()
         inputs = [{"type": "text", "text": text, "text_elements": []}] if text else []
+        inputs.extend(plugin_input(text))
         for image in data.get("images", []):
             raw = image.split(",", 1)[1]
             mime, _ = raster(raw)
@@ -645,6 +847,27 @@ class Runtime:
         if op == "compact":
             self.call("thread/compact/start", args)
             return {}
+        if data.get("browser"):
+            if not edge_server():
+                raise ValueError(
+                    "独立浏览器需要 Windows 版 MultiCodex、Edge 和 Node.js 20+"
+                )
+            servers = self.call(
+                "mcpServerStatus/list",
+                dict(threadId=sid, serverName="multicodex_browser"),
+            )
+            browser = next(
+                (
+                    s
+                    for s in servers.get("data", [])
+                    if s["name"] == "multicodex_browser"
+                ),
+                {},
+            )
+            if "browser_navigate" not in (browser.get("tools") or {}):
+                raise ValueError(
+                    "当前会话的 Playwright MCP 未连接，请检查 Node.js 和 Codex 的 MCP 策略"
+                )
         args["input"] = inputs
         if op == "steer":
             if not self.active.get(sid) or data.get("turn") != self.active.get(sid):

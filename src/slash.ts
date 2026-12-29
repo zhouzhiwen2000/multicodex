@@ -1,6 +1,8 @@
 const labels = {
   plan: '进入计划模式',
   goal: '设置或管理会话目标',
+  plugins: '选择已安装的插件',
+  browser: '使用独立 Edge 浏览器',
   model: '切换模型',
   effort: '调整推理强度',
   new: '在当前项目新建会话',
@@ -21,13 +23,18 @@ export function parseCommand(text: string) {
   return { name, argument: match?.[2]?.trim() ?? '' }
 }
 
-export function slashMenu(text: string, state: { thread: boolean; active: boolean; plan: boolean }) {
+export function slashMenu(
+  text: string,
+  state: { thread: boolean; active: boolean; plan: boolean; windows?: boolean },
+) {
   const token = /^[\/／]([a-z]*)$/i.exec(text.trimStart())
   if (!token) return []
   return commands
     .filter((name) => {
       if (!name.startsWith(token[1].toLowerCase())) return false
       switch (name) {
+        case 'browser':
+          return !!state.windows
         case 'compact':
         case 'fork':
         case 'rename':

@@ -8,7 +8,7 @@ const names = (s, overrides = {}) => slashMenu(s, { ...chat, ...overrides }).map
 test('show available commands and filter prefixes including full-width slash', () => {
   assert.deepEqual(names('/').slice(0, 2), ['plan', 'goal'])
   assert.deepEqual(names('／GO'), ['goal'])
-  assert.deepEqual(names(' /pl'), ['plan'])
+  assert.deepEqual(names(' /pl'), ['plan', 'plugins'])
   assert.equal(slashMenu('/plan', { ...chat, plan: true })[0].label, '退出计划模式')
   assert.ok(!names('/', { thread: false }).includes('rename'))
   assert.ok(names('/', { active: true }).includes('stop'))

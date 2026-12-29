@@ -1898,3 +1898,44 @@ h2 {
     transition: none !important;
   }
 }
+
+.plugins-dialog .plugin-search {
+  padding: 14px 16px 8px;
+}
+.plugin-list {
+  overflow: auto;
+  max-height: min(410px, 55dvh);
+  padding: 0 10px 12px;
+}
+.plugin-list > button {
+  display: flex;
+  width: 100%;
+  padding: 10px;
+  gap: 10px;
+  text-align: left;
+  align-items: center;
+}
+.plugin-list button[aria-selected='true'] {
+  background: var(--tint);
+  color: var(--blue);
+}
+.plugin-list button:disabled {
+  opacity: 0.55;
+}
+.plugin-list span {
+  min-width: 0;
+  flex: 1;
+}
+.plugin-list strong {
+  font-weight: 550;
+}
+.plugin-list small {
+  display: block;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.plugin-list .center {
+  padding: 25px 8px;
+}

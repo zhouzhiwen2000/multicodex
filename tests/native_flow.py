@@ -114,6 +114,8 @@ home.mkdir()
 work = dir / "work"
 work.mkdir()
 os.environ["CODEX_HOME"] = str(home)
+if os.name == "nt":
+    os.environ["LOCALAPPDATA"] = str(dir / "local")
 for k in list(os.environ):
     if k.startswith(("OPENAI", "CODEX_")) and k != "CODEX_HOME":
         os.environ.pop(k)

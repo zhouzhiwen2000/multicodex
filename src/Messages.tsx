@@ -332,6 +332,7 @@ export function Approval({
   const [values, set] = useState<Record<string, string>>({}),
     [busy, setBusy] = useState(false)
   const ask = prompt.method === 'item/tool/requestUserInput'
+  const plugin = prompt.method === 'mcpServer/elicitation/request'
   const respond = async (choice: string) => {
     setBusy(true)
     try {
@@ -346,11 +347,13 @@ export function Approval({
         {ask ? <MessageCircleQuestion /> : <ShieldCheck />}
         {ask
           ? 'Codex 需要你的回答'
-          : prompt.method.includes('fileChange')
-            ? '允许修改文件？'
-            : prompt.method.includes('permissions')
-              ? '允许本轮申请的权限？'
-              : '允许运行此命令？'}
+          : plugin
+            ? '插件请求确认'
+            : prompt.method.includes('fileChange')
+              ? '允许修改文件？'
+              : prompt.method.includes('permissions')
+                ? '允许本轮申请的权限？'
+                : '允许运行此命令？'}
       </strong>
       {ask ? (
         prompt.questions.map((q) => (
@@ -384,6 +387,9 @@ export function Approval({
             .join('\n') || '请先核对上方工具详情'}
         </pre>
       )}
+      {prompt.declineOnly && (
+        <p>此请求需要专用表单或身份验证，请在支持该插件的客户端完成。此处只能拒绝。</p>
+      )}
       <div className="actions">
         <button
           className="secondary"
@@ -394,7 +400,9 @@ export function Approval({
         </button>
         <button
           className="primary"
-          disabled={busy || (ask && prompt.questions.some((q) => !values[q.id]?.trim()))}
+          disabled={
+            busy || prompt.declineOnly || (ask && prompt.questions.some((q) => !values[q.id]?.trim()))
+          }
           onClick={() => respond('accept')}
         >
           {ask ? (
@@ -402,6 +410,8 @@ export function Approval({
               <SendHorizontal size={15} />
               提交回答
             </>
+          ) : plugin ? (
+            '确认'
           ) : (
             '允许本次'
           )}
