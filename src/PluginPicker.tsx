@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Globe, Check, LoaderCircle, Puzzle, RefreshCw, X } from 'lucide-react'
 import { api, type Host } from './api'
-import { availablePlugins, edgePlugin, matchPlugins, type Plugin } from './plugins'
+import { availablePlugins, edgePlugin, isolatedPlugin, matchPlugins, type Plugin } from './plugins'
 
 type Props = {
   host: Host
@@ -93,6 +93,19 @@ export function PluginPicker({ host, cwd, initial, choose, close }: Props) {
           }}
         />
       </div>
+      {windows && filtered.includes(edgePlugin) && (
+        <div className="extension-info">
+          首次使用需在 Edge 安装{' '}
+          <a
+            target="_blank"
+            rel="noopener noreferrer"
+            href="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm"
+          >
+            Playwright 扩展
+          </a>
+          。可在扩展中断开连接。
+        </div>
+      )}
       <div className="plugin-list" role="listbox" aria-label="已安装的插件">
         {loading && (
           <div className="center">
@@ -117,7 +130,11 @@ export function PluginPicker({ host, cwd, initial, choose, close }: Props) {
               title={p.id + '\n' + p.description}
               onClick={() => choose(p)}
             >
-              {p.id === edgePlugin.id ? <Globe size={16} /> : <Puzzle size={16} />}
+              {p.id === edgePlugin.id || p.id === isolatedPlugin.id ? (
+                <Globe size={16} />
+              ) : (
+                <Puzzle size={16} />
+              )}
               <span>
                 <strong>{p.label}</strong>
                 <small>{p.description}</small>

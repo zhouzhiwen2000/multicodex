@@ -21,6 +21,7 @@ const icons = {
   goal: Target,
   plugins: Puzzle,
   browser: Globe,
+  isolated: Globe,
   model: Boxes,
   effort: Gauge,
   new: SquarePen,

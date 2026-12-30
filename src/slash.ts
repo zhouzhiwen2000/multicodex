@@ -2,7 +2,8 @@ const labels = {
   plan: '进入计划模式',
   goal: '设置或管理会话目标',
   plugins: '选择已安装的插件',
-  browser: '使用独立 Edge 浏览器',
+  browser: '连接当前 Edge · 选择标签页',
+  isolated: '使用独立 Edge 窗口',
   model: '切换模型',
   effort: '调整推理强度',
   new: '在当前项目新建会话',
@@ -34,6 +35,7 @@ export function slashMenu(
       if (!name.startsWith(token[1].toLowerCase())) return false
       switch (name) {
         case 'browser':
+        case 'isolated':
           return !!state.windows
         case 'compact':
         case 'fork':

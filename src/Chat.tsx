@@ -25,7 +25,7 @@ import {
   Target,
 } from 'lucide-react'
 import { PluginPicker } from './PluginPicker'
-import { edgePrompt, pluginQuery, insertPlugin } from './plugins'
+import { edgePrompt, isolatedPrompt, browserMode, pluginQuery, insertPlugin } from './plugins'
 import { CommandMenu } from './CommandMenu'
 import { effortLabel } from './effort'
 import { reconcilePending, type PendingMessage } from './pending'
@@ -359,7 +359,7 @@ export default function Chat({
         permission: newPermission,
         ...scope,
         text: paths.length ? message.text : body,
-        browser: host.kind === 'windows' && body.includes(edgePrompt.trim()),
+        browser: host.kind === 'windows' ? browserMode(body) : undefined,
         images,
         cwd,
         turn: live.turn,
@@ -413,7 +413,7 @@ export default function Chat({
       notify('当前会话状态下无法使用 /' + name)
       return
     }
-    if (argument && name !== 'goal' && name !== 'plan' && name !== 'browser') {
+    if (argument && !['goal', 'plan', 'browser', 'isolated'].includes(name)) {
       notify('/' + name + ' 需要单独使用')
       return
     }
@@ -422,10 +422,11 @@ export default function Chat({
       return
     }
     setPopup('')
-    if (name === 'browser') {
-      if (argument) void send(edgePrompt + argument, plan)
+    if (name === 'browser' || name === 'isolated') {
+      const prompt = name === 'browser' ? edgePrompt : isolatedPrompt
+      if (argument) void send(prompt + argument, plan)
       else {
-        edit(edgePrompt)
+        edit(prompt)
         input.current?.focus()
       }
       return

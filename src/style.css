@@ -1899,6 +1899,15 @@ h2 {
   }
 }
 
+.plugins-dialog .extension-info {
+  padding: 4px 16px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.plugins-dialog .extension-info a {
+  color: var(--blue);
+}
 .plugins-dialog .plugin-search {
   padding: 14px 16px 8px;
 }

@@ -9,6 +9,49 @@ import runtime
 
 
 class Plugins(unittest.TestCase):
+    def test_edge_chooser_keeps_existing_tabs_and_uses_separate_output(self):
+        config = runtime.with_browser({}, Path("demo-profile"), ("node", "cli.js"))[
+            "config"
+        ]
+        extension = config["mcp_servers.multicodex_edge"]
+        flags = extension["args"]
+        self.assertIn("--extension", flags)
+        self.assertEqual(flags[flags.index("--browser") + 1], "msedge")
+        self.assertNotIn("--close-tabs-on-disconnect", flags)
+        self.assertNotIn("--user-data-dir", flags)
+        self.assertNotIn("--reuse-tab-group", flags)
+        self.assertNotIn("env", extension)
+        self.assertEqual(extension["default_tools_approval_mode"], "prompt")
+        self.assertNotIn(str(Path("demo-profile") / "output"), flags)
+        self.assertIn("browser_run_code_unsafe", extension["disabled_tools"])
+
+    @patch.object(runtime, "edge_server", return_value=("node", "cli.js"))
+    def test_browser_preflight_matches_explicit_choice(self, _server):
+        c = runtime.Runtime()
+        c.attached["t"] = "model"
+        for mode, name in [
+            ("extension", "multicodex_edge"),
+            ("isolated", "multicodex_browser"),
+            (True, "multicodex_browser"),
+        ]:
+            c.call = Mock(
+                side_effect=[
+                    dict(data=[dict(name=name, tools=dict(browser_navigate={}))]),
+                    dict(turn=dict(status="inProgress")),
+                ]
+            )
+            c.action("send", "t", dict(text="check", browser=mode))
+            self.assertEqual(c.call.call_args_list[0].args[1]["serverName"], name)
+            self.assertEqual(c.call.call_args.args[0], "turn/start")
+        c.call = Mock(
+            return_value=dict(
+                data=[dict(name="multicodex_browser", tools=dict(browser_navigate={}))]
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "Edge"):
+            c.action("send", "t", dict(text="test", browser="extension"))
+        self.assertEqual(c.call.call_count, 1)
+
     def test_native_mention(self):
         ref = "[@Chrome](plugin://chrome@openai-bundled)"
         self.assertEqual(

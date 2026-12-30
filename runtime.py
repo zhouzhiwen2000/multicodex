@@ -115,6 +115,25 @@ def with_browser(args, root, command):
         args,
         config={
             **(args.get("config") or {}),
+            # Connect through Microsoft's tab chooser, without changing the user's profile.
+            "mcp_servers.multicodex_edge": {
+                "command": command[0],
+                "args": [
+                    command[1],
+                    "--extension",
+                    "--browser",
+                    "msedge",
+                    "--session-name",
+                    "MultiCodex " + root.name[:8],
+                    "--cdp-timeout",
+                    "90000",
+                    "--output-dir",
+                    str(root / "extension-output"),
+                ],
+                "tool_timeout_sec": 120,
+                "disabled_tools": ["browser_run_code_unsafe"],
+                "default_tools_approval_mode": "prompt",
+            },
             "mcp_servers.multicodex_browser": {
                 "command": command[0],
                 "args": [
@@ -289,7 +308,7 @@ class Runtime:
                     "clientInfo": {
                         "name": "multicodex",
                         "title": "MultiCodex",
-                        "version": "0.2.15",
+                        "version": "0.2.16",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -837,6 +856,11 @@ class Runtime:
             inputs.append({"type": "image", "url": f"data:{mime};base64,{raw}"})
         if op != "compact" and not inputs:
             raise ValueError("请先输入消息")
+        browser_mode = data.get("browser")
+        if browser_mode and browser_mode not in ("extension", "isolated", True):
+            raise ValueError("未知的浏览器模式")
+        if browser_mode and not edge_server():
+            raise ValueError("浏览器需要 Windows 版 MultiCodex、Edge 和 Node.js 20+")
         new = None
         if not sid and op == "send":
             new = self.start(data)
@@ -847,24 +871,26 @@ class Runtime:
         if op == "compact":
             self.call("thread/compact/start", args)
             return {}
-        if data.get("browser"):
-            if not edge_server():
-                raise ValueError(
-                    "独立浏览器需要 Windows 版 MultiCodex、Edge 和 Node.js 20+"
-                )
+        if browser_mode:
+            # Legacy clients used True for a private window. Never redirect them into a signed-in profile.
+            server_name = (
+                "multicodex_edge"
+                if browser_mode == "extension"
+                else "multicodex_browser"
+            )
             servers = self.call(
                 "mcpServerStatus/list",
-                dict(threadId=sid, serverName="multicodex_browser"),
+                dict(threadId=sid, serverName=server_name),
             )
             browser = next(
-                (
-                    s
-                    for s in servers.get("data", [])
-                    if s["name"] == "multicodex_browser"
-                ),
+                (s for s in servers.get("data", []) if s["name"] == server_name),
                 {},
             )
             if "browser_navigate" not in (browser.get("tools") or {}):
+                if browser_mode == "extension":
+                    raise ValueError(
+                        "当前会话未加载 Edge 扩展工具。请检查 Node.js 和 MCP 策略，或使用 /isolated。"
+                    )
                 raise ValueError(
                     "当前会话的 Playwright MCP 未连接，请检查 Node.js 和 Codex 的 MCP 策略"
                 )
