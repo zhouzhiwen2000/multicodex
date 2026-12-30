@@ -19,10 +19,9 @@ class Mock(BaseHTTPRequestHandler):
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         for item in json.loads(body).get("input", []):
-            if (
-                item.get("type") == "function_call_output"
-                and item.get("call_id") == getattr(self.server, "question_id", "")
-            ):
+            if item.get("type") == "function_call_output" and item.get(
+                "call_id"
+            ) == getattr(self.server, "question_id", ""):
                 self.server.answers = json.loads(item["output"])["answers"]
         if b"input_image" in body:
             self.server.received_image = True
@@ -164,6 +163,8 @@ try:
     until(lambda: c.snapshot(sid).get("prompts"))
     prompt = c.snapshot(sid)["prompts"][0]
     assert prompt["method"] == "item/tool/requestUserInput"
+    assert c.action("detach", sid, {})["status"] == "confirmIdle"
+    assert c.snapshot(sid)["prompts"][0]["key"] == prompt["key"]
     # Exercise the same option submission as the desktop, through to the model input.
     submit = """
     import { submittedAnswers } from './src/answers.ts'
@@ -202,20 +203,34 @@ try:
         until(lambda: c.snapshot(sid)["permission"] == mode)
     c.action("rename", sid, dict(name="fixture title"))
     until(lambda: inventory()[0]["title"] == "fixture title")
-    c.close()
-    c = Runtime()
+    assert c.action("detach", sid, {})["status"] == "unsubscribed"
+    assert c.snapshot(sid)["detached"]
+    until(lambda: sid not in c.call("thread/loaded/list", {})["data"])
+    assert history(sid)["rows"]
+    other = Runtime()
+    try:
+        other.action("attach", sid, {})
+        assert other.snapshot(sid)["connected"]
+        assert not c.snapshot(sid)["connected"]
+        other.action("detach", sid, {})
+    finally:
+        other.close()
     c.action("attach", sid, {})
+    assert c.snapshot(sid)["connected"]
     assert c.action("fork", sid, {})["id"] != sid
     mock.hold = True
     c.action("send", sid, dict(text="wait", mode="default"))
     until(mock.arrived.is_set)
     turn = c.snapshot(sid)["turn"]
     assert turn
+    assert c.action("detach", sid, {})["status"] == "confirmIdle"
+    assert c.action("detach", sid, dict(whenIdle=True))["status"] == "queued"
     c.action("steer", sid, dict(turn=turn, text="follow-up"))
     c.action("interrupt", sid, dict(turn=turn))
     until(lambda: not c.snapshot(sid).get("turn"))
     mock.release.set()
     until(lambda: not history(sid)["running"])
+    until(lambda: c.snapshot(sid)["detached"])
     c.action("archive", sid, {})
     until(lambda: any(x["id"] == sid and x["archived"] for x in inventory()))
     c.action("unarchive", sid, {})
@@ -253,7 +268,7 @@ try:
     c.action("interrupt", gid, dict(turn=c.snapshot(gid)["turn"]))
     until(lambda: not c.snapshot(gid)["turn"])
     print(
-        "Passed: native start, image, question, reply, stream, rename, resume, fork, steer, interrupt, archive, restore, goals"
+        "Passed: native start, image, question, reply, stream, rename, detach, second client, reattach, fork, steer, interrupt, archive, restore, goals"
     )
 finally:
     mock.release.set()

@@ -139,6 +139,7 @@ def dispatch(data):
                     for _, _, touched in uploads.values()
                 )
                 or runtime.active
+                or runtime.release_when_idle
                 or runtime.requests
                 or runtime.async_questions
                 or any(
@@ -152,16 +153,20 @@ def dispatch(data):
             available = True
         except ValueError:
             available = False
-        return {
-            "items": inventory(),
-            "cli": available,
-            "home": str(Path.home()),
-            "busy": list(runtime.active),
-            "waiting": list(
-                {v[1] for v in list(runtime.requests.values())}
-                | set(runtime.async_questions)
-            ),
-        }
+        items = inventory()
+        with runtime.lock:
+            return {
+                "items": items,
+                "cli": available,
+                "home": str(Path.home()),
+                "busy": list(runtime.active),
+                "attached": list(runtime.attached),
+                "detachPending": list(runtime.release_when_idle),
+                "waiting": list(
+                    {v[1] for v in runtime.requests.values()}
+                    | set(runtime.async_questions)
+                ),
+            }
     if op == "probe":
         import subprocess
 

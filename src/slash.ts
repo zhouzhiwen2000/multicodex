@@ -10,6 +10,8 @@ const labels = {
   rename: '重命名会话',
   fork: '从当前会话创建分支',
   compact: '压缩上下文',
+  attach: '连接此会话',
+  detach: '断开此会话',
   stop: '停止当前任务',
   settings: '打开设置',
 }
@@ -26,7 +28,15 @@ export function parseCommand(text: string) {
 
 export function slashMenu(
   text: string,
-  state: { thread: boolean; active: boolean; plan: boolean; windows?: boolean },
+  state: {
+    thread: boolean
+    active: boolean
+    plan: boolean
+    windows?: boolean
+    connected?: boolean
+    detachPending?: boolean
+    archived?: boolean
+  },
 ) {
   const token = /^[\/／]([a-z]*)$/i.exec(text.trimStart())
   if (!token) return []
@@ -47,11 +57,23 @@ export function slashMenu(
         case 'effort':
         case 'plan':
           return !state.active
+        case 'attach':
+          return state.thread && !state.archived && !state.connected
+        case 'detach':
+          return state.thread && !state.archived && !!state.connected
         case 'stop':
           return state.active
         default:
           return true
       }
     })
-    .map((name) => ({ name, label: name === 'plan' && state.plan ? '退出计划模式' : labels[name] }))
+    .map((name) => ({
+      name,
+      label:
+        name === 'detach' && state.detachPending
+          ? '取消自动断开'
+          : name === 'plan' && state.plan
+            ? '退出计划模式'
+            : labels[name],
+    }))
 }

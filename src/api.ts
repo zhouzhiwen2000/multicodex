@@ -23,6 +23,8 @@ export type Thread = {
 export type Inventory = {
   items: Thread[]
   busy: string[]
+  attached?: string[]
+  detachPending?: string[]
   waiting: string[]
   home: string
   cli: boolean
@@ -67,6 +69,8 @@ export type Live = {
   permission?: Permission | 'custom' | null
   goal?: Goal | null
   connected?: boolean
+  detached?: boolean
+  detachPending?: boolean
   turn?: string
   prompts?: Prompt[]
   activity?: string
@@ -102,12 +106,45 @@ export async function api<T = any>(op: string, body: object = {}): Promise<T> {
     throw new Error('本机服务已断开，请重新启动 MultiCodex。')
   }
   const data = await res.json()
+  if (!res.ok && data.error === '未知操作' && op === 'detach')
+    throw new Error('当前后台暂不支持断开会话，请在任务结束后更新后台')
   if (!res.ok && data.error === '未知操作' && op === 'upload')
     throw new Error('当前后台不支持文件附件，请更新并重启 MultiCodex 后台服务')
   if (!res.ok && data.error === '未知操作' && (op === 'permissions' || op.endsWith('WithPermissions')))
     throw new Error('后台版本较旧，权限未生效。任务结束后请在设置中停止后台服务，再打开 MultiCodex。')
   if (!res.ok) throw new Error(data.error || '请求失败')
   return data.result
+}
+
+export type ConnectionAction = 'detach' | 'attach' | 'cancelDetach'
+
+export async function changeConnection(host: string, sid: string, action: ConnectionAction) {
+  const scope = { host, sid }
+  if (action === 'attach') {
+    await api('attach', scope)
+    return '已连接会话'
+  }
+  const detach = (options: object) =>
+    api<{ status: string; turn?: string }>('detach', { ...scope, ...options })
+  let result = await detach({ cancel: action === 'cancelDetach' })
+  if (result.status === 'confirmActive') {
+    if (
+      !confirm(
+        '任务将在共享后台继续运行。断开后请用连接到同一后台的客户端接手，以便处理后续提问和审批。现在断开？',
+      )
+    )
+      return
+    result = await detach({ turn: result.turn })
+  } else if (result.status === 'confirmIdle') {
+    if (!confirm('当前会话有任务、活动目标或待答请求。要在这些事项结束后自动断开吗？期间可以取消。'))
+      return
+    result = await detach({ whenIdle: true })
+  }
+  if (result.status === 'queued') return '已设置空闲后断开'
+  if (result.status === 'cancelled') return '已取消自动断开'
+  if (result.status === 'unsubscribed') return '已断开会话，历史记录已保留'
+  if (result.status === 'notLoaded' || result.status === 'notSubscribed') return '此会话已断开'
+  throw new Error('会话状态已变化，请确认后重试')
 }
 
 export function saved<T>(key: string, fallback: T): T {

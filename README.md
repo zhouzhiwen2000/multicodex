@@ -21,6 +21,8 @@ MultiCodex 在独立的桌面窗口中管理本机、WSL 和 SSH Linux 的 Codex
 - 用输入框旁的拼图按钮、单独的 `@` 或 `/plugins` 查看当前环境的已安装插件，选择后随消息发送原生插件引用。插件要求的简单确认会显示在对话中。需要专用客户端授权、登录或复杂表单的插件仍受其运行环境限制。
 - Windows 会话的浏览器功能需要 Microsoft Edge 和 Node.js 20+。输入 `/browser 读取我选择的页面标题`，或在插件里选择「当前浏览器 · Edge」。先在 Edge 默认配置中安装微软的 [Playwright 扩展](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm)。按提示在 MultiCodex 审批工具调用，然后在 Edge 确认连接并选择标签页。扩展能使用现有登录状态，连接时请核对会话名称和标签页，用完可从扩展断开连接。MultiCodex 不保存扩展的免确认令牌。
 - 输入 `/isolated 打开 https://example.com 并读取标题` 或选择「独立浏览器 · Edge」，无需安装扩展。独立窗口按会话在 `%LOCALAPPDATA%\MultiCodex\Edge` 保存资料，首次使用需自行登录，创建分支时不共享登录状态。两种方式使用不同的工具，连接失败不会自动切换。若当前权限禁止工具调用且不允许显示审批，可选择「工作区写入」后再试。
+- 在会话底部或右键菜单选择「断开会话」，也可输入 `/detach`。保留历史和草稿，浏览记录不会自动重连。右键「复制会话 ID」可供同一环境的其他客户端接手。点击「重连」、输入 `/attach` 或再次发送消息可恢复连接。
+- 共享后台的普通任务可以在确认后断开，接手方须连接同一个 Codex 后台。独立后台有任务在运行、会话有活动目标或待答请求时，可选择「空闲后断开」。期间可取消，MultiCodex 不会为了断开而停止任务、关闭其他会话或代答问题。
 - 右键会话可置顶、重命名、归档或创建分支。切到项目视图后用图钉固定文件夹。桌面版的置顶、草稿和显示偏好保存在独立的本地 WebView 配置中，与之前的浏览器分开。
 - 在设置里添加 SSH 别名或 `user@host`。主机必须已获 OpenSSH 信任并能通过密钥登录。别名、地址和端口保存在本机。Windows 使用 `%LOCALAPPDATA%\MultiCodex\hosts.json`，macOS 和 Linux 使用 `~/.config/MultiCodex/hosts.json`。
 - WSL 和 SSH 目标需要 Python 3.9+，登录 shell 应能找到 `codex`。读取进程通过标准输入传入，无需安装常驻服务。Pillow 可选，用于生成缩略图。读取压缩日志中的图片副本需要目标环境有 `zstd` 命令。

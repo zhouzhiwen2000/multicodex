@@ -216,6 +216,11 @@ def rpc_answer(method, params, choice, answers):
 class Runtime:
     def __init__(self):
         self.lock = threading.RLock()
+        # Serialize automatic releases with the worker's ordinary requests.
+        # The RPC reader must never wait on this lock.
+        self.actions = threading.Lock()
+        self.detached = set()
+        self.release_when_idle = set()
         self.proc = None
         self.pending = {}
         self.requests = {}
@@ -239,7 +244,7 @@ class Runtime:
         key = str(uuid.uuid4())
         future = Future()
         with self.lock:
-            self.pending[key] = future
+            self.pending[key] = (method, future)
         try:
             self.write(dict(id=key, method=method, params=params))
             return future.result(timeout=10 if method == "initialize" else 45)
@@ -308,7 +313,7 @@ class Runtime:
                     "clientInfo": {
                         "name": "multicodex",
                         "title": "MultiCodex",
-                        "version": "0.2.16",
+                        "version": "0.2.17",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -342,7 +347,7 @@ class Runtime:
 
     def disconnect(self):
         self.proc = None
-        for f in self.pending.values():
+        for _, f in self.pending.values():
             if not f.done():
                 f.set_exception(ValueError("Codex 已断开，操作不会自动重试"))
         for sid in self.active:
@@ -352,6 +357,7 @@ class Runtime:
         self.active.clear()
         self.goals.clear()
         self.attached.clear()
+        self.release_when_idle.clear()
         self.permissions.clear()
 
     def close(self):
@@ -369,8 +375,9 @@ class Runtime:
         method = obj.get("method")
         key = obj.get("id")
         if not method:
-            f = self.pending.get(key)
-            if f and not f.done():
+            pending = self.pending.get(key)
+            if pending and not pending[1].done():
+                request, f = pending
                 if "error" in obj:
                     f.set_exception(
                         ValueError(
@@ -378,7 +385,24 @@ class Runtime:
                         )
                     )
                 else:
-                    f.set_result(obj.get("result") or {})
+                    result = obj.get("result") or {}
+                    # A shared server doesn't replay turn/started on rejoin.
+                    # Apply the turn before any subsequent completion can arrive.
+                    if request == "thread/resume":
+                        thread = result.get("thread") or {}
+                        sid = thread.get("id")
+                        self.detached.discard(sid)
+                        page = result.get("initialTurnsPage") or {}
+                        turns = page.get("data") or []
+                        if (
+                            sid
+                            and (thread.get("status") or {}).get("type") == "active"
+                            and turns
+                            and turns[0].get("status") == "inProgress"
+                            and turns[0].get("id")
+                        ):
+                            self.active[sid] = turns[0]["id"]
+                    f.set_result(result)
             return
         p = obj.get("params") or {}
         sid = p.get("threadId") or p.get("conversationId")
@@ -407,20 +431,30 @@ class Runtime:
                 )
             return
         if method == "serverRequest/resolved":
-            self.requests = {
-                k: v for k, v in self.requests.items() if v[0] != p.get("requestId")
-            }
+            for request_key, (request_id, owner, _, _) in list(self.requests.items()):
+                if request_id == p.get("requestId"):
+                    del self.requests[request_key]
+                    self.maybe_release(owner)
             return
         if not sid:
+            return
+        if sid in self.detached:
+            # Status and goal changes can be broadcast even after unsubscribe.
+            return
+        if method == "thread/closed":
+            if sid in self.attached:
+                self.forget(sid)
             return
         if method == "thread/settings/updated":
             self.permissions[sid] = permission_mode(p["threadSettings"])
             return
         if method == "thread/goal/updated":
             self.goals[sid] = p["goal"]
+            self.maybe_release(sid)
             return
         if method == "thread/goal/cleared":
             self.goals.pop(sid, None)
+            self.maybe_release(sid)
             return
         live = self.live.setdefault(sid, {})
         if method == "turn/started":
@@ -435,6 +469,7 @@ class Runtime:
             self.async_questions.pop(sid, None)
             self.requests = {k: v for k, v in self.requests.items() if v[1] != sid}
             live.clear()
+            self.maybe_release(sid)
             if turn.get("error"):
                 live["error"] = turn["error"].get("message", "执行失败")[:480]
         elif method == "item/agentMessage/delta":
@@ -541,6 +576,8 @@ class Runtime:
                 turn=self.active.get(sid),
                 prompts=prompts,
                 connected=sid in self.attached,
+                detached=sid in self.detached,
+                detachPending=sid in self.release_when_idle,
                 permission=self.permissions.get(sid),
                 goal=self.goals.get(sid),
                 shared=self.shared,
@@ -597,9 +634,17 @@ class Runtime:
             result = rpc_answer(method, p, data["choice"], data.get("answers", {}))
             self.write({"id": key, "result": result})
             del self.requests[k]
+            self.maybe_release(sid)
         return {}
 
     def open_thread(self, method, args):
+        # An idle private thread should release its resources on unsubscribe.
+        # Shared daemons retain their own grace period for reconnecting clients.
+        if not self.shared:
+            args = dict(
+                args,
+                config={"thread_unload_delay_secs": 0, **(args.get("config") or {})},
+            )
         command = edge_server()
         if not command or not os.environ.get("LOCALAPPDATA"):
             return self.call(method, args)
@@ -637,8 +682,10 @@ class Runtime:
     def remember(self, res):
         t = res["thread"]
         sid = t["id"]
-        self.attached[sid] = res.get("model")
-        self.permissions[sid] = permission_mode(res)
+        with self.lock:
+            self.detached.discard(sid)
+            self.attached[sid] = res.get("model")
+            self.permissions[sid] = permission_mode(res)
         return meta(
             dict(
                 id=sid,
@@ -650,6 +697,90 @@ class Runtime:
             )
         )
 
+    def forget(self, sid):
+        with self.lock:
+            self.detached.add(sid)
+            self.release_when_idle.discard(sid)
+            for state in (
+                self.attached,
+                self.permissions,
+                self.active,
+                self.live,
+                self.goals,
+                self.async_questions,
+            ):
+                state.pop(sid, None)
+            self.requests = {k: v for k, v in self.requests.items() if v[1] != sid}
+
+    def needs_attention(self, sid):
+        return (
+            sid in self.async_questions
+            or any(owner == sid for _, owner, _, _ in self.requests.values())
+            or (self.goals.get(sid) or {}).get("status") == "active"
+        )
+
+    def maybe_release(self, sid):
+        if (
+            sid in self.release_when_idle
+            and sid not in self.active
+            and not self.needs_attention(sid)
+        ):
+            # Never block the reader on the response to its own RPC.
+            threading.Thread(target=self.release_idle, args=(sid,), daemon=True).start()
+
+    def release_idle(self, sid):
+        with self.actions:
+            with self.lock:
+                if (
+                    sid not in self.release_when_idle
+                    or sid in self.active
+                    or self.needs_attention(sid)
+                ):
+                    return
+            try:
+                self.detach(sid, {"whenIdle": True})
+            except (ValueError, OSError) as exc:
+                with self.lock:
+                    self.release_when_idle.discard(sid)
+                    self.live.setdefault(sid, {})["error"] = "自动断开未完成：" + str(
+                        exc
+                    )
+
+    def detach(self, sid, data):
+        with self.lock:
+            if sid not in self.attached:
+                return {"status": "notSubscribed"}
+            if data.get("cancel"):
+                self.release_when_idle.discard(sid)
+                return {"status": "cancelled"}
+            turn = self.active.get(sid)
+            if self.needs_attention(sid) or (
+                turn and (not self.shared or data.get("whenIdle"))
+            ):
+                if not data.get("whenIdle"):
+                    return {"status": "confirmIdle"}
+                self.release_when_idle.add(sid)
+                return {"status": "queued"}
+            if turn and data.get("turn") != turn:
+                return {"status": "confirmActive", "turn": turn}
+        # Do not call ensure()/attach() here. Acting on a detached session
+        # must never load the thread or start a replacement process.
+        try:
+            result = self.call("thread/unsubscribe", {"threadId": sid})
+        except ValueError as exc:
+            if any(
+                msg in str(exc).lower()
+                for msg in ("method not found", "unknown method", "unsupported method")
+            ):
+                raise ValueError(
+                    "当前 Codex CLI 不支持按会话断开，请更新目标环境的 CLI"
+                ) from exc
+            raise
+        if result.get("status") not in ("unsubscribed", "notSubscribed", "notLoaded"):
+            raise ValueError("Codex 未确认断开，请刷新后检查连接状态")
+        self.forget(sid)
+        return result
+
     def attach(self, sid):
         if sid in self.attached:
             return
@@ -659,14 +790,22 @@ class Runtime:
         self.ensure()
         if history(sid).get("running") and not self.shared:
             raise ValueError("原客户端可能仍在执行任务，请等它结束，或从此会话创建分支")
-        res = self.open_thread("thread/resume", {"threadId": sid, "excludeTurns": True})
+        args = {"threadId": sid, "excludeTurns": True}
+        if self.shared:
+            args["initialTurnsPage"] = {"limit": 1}
+        res = self.open_thread("thread/resume", args)
         t = res["thread"]
-        if t["id"] != sid or (
+        if t["id"] != sid:
+            raise ValueError("恢复后的会话不一致，已取消发送")
+        if (
             r.get("model_provider") and t.get("modelProvider") != r["model_provider"]
-        ):
-            raise ValueError("恢复后的会话或提供商不一致，已取消发送")
-        if t.get("canAcceptDirectInput") is False:
-            raise ValueError("原客户端暂不允许直接输入")
+        ) or t.get("canAcceptDirectInput") is False:
+            # A successful resume already subscribed us, even if we can't send.
+            self.call("thread/unsubscribe", {"threadId": sid})
+            self.forget(sid)
+            if t.get("canAcceptDirectInput") is False:
+                raise ValueError("原客户端暂不允许直接输入")
+            raise ValueError("恢复后的提供商不一致，已取消发送")
         self.remember(res)
 
     def start(self, data):
@@ -735,9 +874,16 @@ class Runtime:
                     res["warning"] = "目标已启动，自动命名失败，请手动重命名"
         with self.lock:
             self.goals[sid] = res["goal"]
+            self.maybe_release(sid)
         return res
 
     def action(self, op, sid, data):
+        with self.actions:
+            return self._action(op, sid, data)
+
+    def _action(self, op, sid, data):
+        if op == "detach":
+            return self.detach(sid, data)
         # Separate operations keep older workers from silently ignoring the choice.
         if op in ("sendWithPermissions", "goalWithPermissions", "permissions"):
             mode = data.get("permission")
@@ -839,8 +985,7 @@ class Runtime:
                 return self.remember(self.open_thread("thread/fork", args))
             self.call("thread/" + ("name/set" if op == "rename" else op), args)
             if op == "archive":
-                self.attached.pop(sid, None)
-                self.permissions.pop(sid, None)
+                self.forget(sid)
             return {}
         if op == "attach":
             self.attach(sid)

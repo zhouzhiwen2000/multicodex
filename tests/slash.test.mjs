@@ -25,3 +25,16 @@ test('leave paths, ordinary prose and unrelated commands alone', () => {
     assert.equal(parseCommand(s), undefined)
   }
 })
+
+test('offer only the relevant connection command and allow cancellation', () => {
+  assert.deepEqual(names('/att'), ['attach'])
+  assert.deepEqual(names('/det'), [])
+  assert.deepEqual(names('/det', { connected: true, active: true }), ['detach'])
+  assert.deepEqual(names('/att', { connected: true }), [])
+  assert.deepEqual(names('/att', { thread: false }), [])
+  assert.deepEqual(names('/det', { connected: true, archived: true }), [])
+  assert.equal(
+    slashMenu('/det', { ...chat, connected: true, detachPending: true })[0].label,
+    '取消自动断开',
+  )
+})

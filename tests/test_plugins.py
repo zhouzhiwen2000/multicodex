@@ -183,7 +183,10 @@ class Plugins(unittest.TestCase):
         c = runtime.Runtime()
         c.call = Mock()
         c.open_thread("thread/start", {"cwd": "project"})
-        c.call.assert_called_once_with("thread/start", {"cwd": "project"})
+        c.call.assert_called_once_with(
+            "thread/start",
+            {"cwd": "project", "config": {"thread_unload_delay_secs": 0}},
+        )
         c.attached["t"] = "model"
         with self.assertRaisesRegex(ValueError, "Node.js"):
             c.action("send", "t", dict(browser=True, text="test"))

@@ -21,6 +21,9 @@ import {
   Server,
   ShieldCheck,
   Puzzle,
+  Plug,
+  Unplug,
+  Clock3,
   FileText,
   Target,
 } from 'lucide-react'
@@ -34,6 +37,8 @@ import { parseCommand, slashMenu, type Command } from './slash'
 import { Approval, LinkContext, Streaming, Timeline } from './Messages'
 import {
   api,
+  changeConnection,
+  type ConnectionAction,
   fileData,
   uploadFile,
   projectName,
@@ -154,6 +159,7 @@ export default function Chat({
     first = useRef(0),
     revision = useRef(''),
     lastBusy = useRef(false),
+    lastConnected = useRef<boolean | undefined>(undefined),
     loaded = useRef<Row[]>([])
   const requestNow = useRef(() => {})
   const draft = 'draft:' + host.id + sid
@@ -219,7 +225,12 @@ export default function Chat({
         if (disposed) return
         setLive(page.live)
         if (page.live.turn || page.live.delta) wait = 380
-        if (lastBusy.current && !page.live.turn) refresh()
+        if (
+          (lastBusy.current && !page.live.turn) ||
+          (lastConnected.current !== undefined && lastConnected.current !== page.live.connected)
+        )
+          refresh()
+        lastConnected.current = page.live.connected
         lastBusy.current = !!page.live.turn
         if (!page.same) {
           if (page.running) wait = 700
@@ -330,7 +341,31 @@ export default function Chat({
       setBusy(false)
     }
   }
-  const commandState = { thread: !!sid, active, plan, windows: host.kind === 'windows' }
+  const commandState = {
+    thread: !!sid,
+    active,
+    plan,
+    windows: host.kind === 'windows',
+    connected: live.connected,
+    detachPending: live.detachPending,
+    archived: thread?.archived,
+  }
+  const connection = async (op: ConnectionAction) => {
+    if (busy || !sid) return
+    setBusy(true)
+    try {
+      const message = await changeConnection(host.id, sid, op)
+      if (message) notify(message)
+    } catch (e: any) {
+      notify(e.message)
+    } finally {
+      if (alive.current) {
+        setBusy(false)
+        requestNow.current()
+        refresh()
+      }
+    }
+  }
   const options = popup === 'slash' ? slashMenu(text, commandState) : []
   const selected = Math.min(highlight, options.length - 1)
   const send = async (body: string, planning: boolean) => {
@@ -453,6 +488,10 @@ export default function Chat({
       case 'model':
       case 'effort':
         void openPicker(name)
+        break
+      case 'detach':
+      case 'attach':
+        void connection(name === 'detach' && live.detachPending ? 'cancelDetach' : name)
         break
       case 'stop':
         void action('interrupt', { turn: live.turn })
@@ -1023,22 +1062,41 @@ export default function Chat({
               {usage}%
             </span>
           )}
-          {running && !active && !live.connected && (host.kind === 'wsl' || host.kind === 'ssh') ? (
-            <button className="blue" onClick={() => action('attach')}>
-              连接当前任务
-              <ChevronRight size={14} />
+          {sid && !thread?.archived && !loading ? (
+            <button
+              className={'substatus connection' + (live.connected && !live.detachPending ? '' : ' blue')}
+              title={
+                live.detachPending
+                  ? '已设置空闲后断开，点击取消'
+                  : live.connected
+                    ? '断开本会话，保留历史记录'
+                    : '仅同步历史，点击连接此会话'
+              }
+              disabled={busy}
+              onClick={() =>
+                connection(live.detachPending ? 'cancelDetach' : live.connected ? 'detach' : 'attach')
+              }
+            >
+              {live.detachPending ? (
+                <>
+                  <Clock3 size={14} />
+                  取消自动断开
+                </>
+              ) : live.connected ? (
+                <>
+                  <Unplug size={14} />
+                  断开会话
+                </>
+              ) : (
+                <>
+                  <Plug size={14} />
+                  {live.detached ? '已断开 · 重连' : running ? '连接当前任务' : '连接会话'}
+                </>
+              )}
             </button>
           ) : (
             <span className="substatus">
-              {active
-                ? '正在运行'
-                : live.connected
-                  ? '已连接'
-                  : sid
-                    ? '自动同步'
-                    : prefs.enter
-                      ? 'Enter 发送'
-                      : 'Ctrl + Enter 发送'}
+              {sid ? '自动同步' : prefs.enter ? 'Enter 发送' : 'Ctrl + Enter 发送'}
             </span>
           )}
         </div>

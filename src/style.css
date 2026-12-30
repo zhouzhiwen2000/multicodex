@@ -1336,6 +1336,14 @@ h2 {
   max-width: 42%;
   flex-shrink: 1;
 }
+.foot .connection {
+  padding: 2px 5px;
+  border-radius: 6px;
+}
+.foot .connection:hover {
+  color: var(--blue);
+  background: var(--tint);
+}
 .foot .substatus {
   font-size: 12px;
   flex-shrink: 0;

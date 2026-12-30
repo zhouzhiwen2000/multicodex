@@ -18,6 +18,9 @@ import {
   Plus,
   Copy,
   GitFork,
+  Unplug,
+  Plug,
+  Clock3,
   Pencil,
   Minimize2,
   X,
@@ -30,6 +33,7 @@ import {
 } from 'lucide-react'
 import {
   api,
+  changeConnection,
   useSaved,
   save,
   saved,
@@ -252,7 +256,7 @@ function Workspace({
     setMenu({
       t,
       x: Math.min(x, window.innerWidth - 212),
-      y: Math.max(8, Math.min(y, window.innerHeight - 280)),
+      y: Math.max(8, Math.min(y, window.innerHeight - 352)),
     })
   }
   const operate = async (t: Thread, op: string, options: object = {}) => {
@@ -260,6 +264,12 @@ function Workspace({
     if (op === 'compact' && !confirm('让 Codex 压缩当前会话的上下文？')) return
     if (op === 'archive' && !confirm('归档“' + t.title + '”？可从已归档列表恢复。')) return
     try {
+      if (op === 'attach' || op === 'detach' || op === 'cancelDetach') {
+        const message = await changeConnection(key, t.id, op)
+        if (message) notify(message)
+        void refresh()
+        return
+      }
       const result = await api(op, { host: key, sid: t.id, ...options })
       if (op === 'fork') choose(result)
       if (op === 'archive' && th?.id === t.id) choose()
@@ -673,8 +683,38 @@ function Workspace({
               <Copy />
               复制项目路径
             </button>
+            <button
+              onClick={async () => {
+                setMenu(undefined)
+                try {
+                  await navigator.clipboard.writeText(t.id)
+                  notify('已复制会话 ID')
+                } catch {
+                  notify('无法写入剪贴板')
+                }
+              }}
+            >
+              <Copy />
+              复制会话 ID
+            </button>
             {!t.archived && (
               <>
+                {data.detachPending?.includes(t.id) ? (
+                  <button onClick={() => operate(t, 'cancelDetach')}>
+                    <Clock3 />
+                    取消自动断开
+                  </button>
+                ) : data.attached?.includes(t.id) ? (
+                  <button onClick={() => operate(t, 'detach')}>
+                    <Unplug />
+                    断开会话
+                  </button>
+                ) : (
+                  <button onClick={() => operate(t, 'attach')}>
+                    <Plug />
+                    连接会话
+                  </button>
+                )}
                 <button onClick={() => operate(t, 'fork')}>
                   <GitFork />
                   创建分支
