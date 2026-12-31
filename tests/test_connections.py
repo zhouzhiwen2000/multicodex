@@ -1,8 +1,8 @@
-import unittest
 import threading
-from unittest.mock import Mock
+import unittest
+from unittest.mock import Mock, patch
 
-from runtime import Runtime
+from runtime import Runtime, ensure_daemon
 
 
 class SessionConnections(unittest.TestCase):
@@ -116,6 +116,39 @@ class SessionConnections(unittest.TestCase):
         self.assertTrue(c.snapshot("a")["connected"])
         self.assertFalse(c.snapshot("a")["detachPending"])
         c.call.assert_not_called()
+
+    def test_shared_goal_can_detach_between_turns(self):
+        self.c.shared = True
+        self.c.goals["a"] = {"status": "active"}
+        result = self.detach()
+        self.assertEqual(result["status"], "confirmActive")
+        self.assertEqual(self.detach(turn=result["turn"])["status"], "unsubscribed")
+
+    def test_foreign_running_session_cannot_be_resumed_from_disk(self):
+        c = self.c
+        c.ensure = Mock()
+        c.shared = True
+        c.call.side_effect = [{"data": ["a"], "nextCursor": "next"}, {"data": ["b"]}]
+        with (
+            patch("runtime.record", return_value={}),
+            patch("runtime.history", return_value={"running": True}),
+            self.assertRaises(ValueError),
+        ):
+            c.attach("other")
+        self.assertEqual(
+            [a.args[0] for a in c.call.call_args_list], ["thread/loaded/list"] * 2
+        )
+
+    @patch("runtime.subprocess.run")
+    def test_daemon_start_once_and_reuse(self, run):
+        running = Mock(returncode=0, stdout=b'{"status":"running"}')
+        run.side_effect = [Mock(returncode=1), Mock(returncode=0), running, running]
+        self.assertTrue(ensure_daemon(["codex"], {}))
+        self.assertTrue(ensure_daemon(["codex"], {}))
+        self.assertEqual(
+            [a.args[0][-1] for a in run.call_args_list],
+            ["version", "start", "version", "version"],
+        )
 
     def test_native_close_clears_stale_attachment(self):
         self.c.event(dict(method="thread/closed", params=dict(threadId="a")))

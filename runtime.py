@@ -89,6 +89,43 @@ def windows_runtime_args(cmd, env):
     return []
 
 
+def ensure_daemon(cmd, env):
+    """Only start the local daemon on demand. Never restart or stop it."""
+
+    def run(action, timeout):
+        return subprocess.run(
+            cmd + ["app-server", "daemon", action],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            env=env,
+            cwd=str(Path.home()),
+            timeout=timeout,
+            creationflags=NO_WINDOW,
+        )
+
+    def running():
+        status = run("version", 6)
+        return (
+            status.returncode == 0
+            and json.loads(status.stdout).get("status") == "running"
+        )
+
+    if running():
+        return True
+    # Older CLIs without daemon support retain the private transport.
+    result = run("start", 30)
+    if not running():
+        if os.name == "nt" and b"no complete local package" in result.stderr:
+            cli = Path(env["APPDATA"]) / "npm/node_modules/@openai/codex/bin/codex.js"
+            node = shutil.which("node")
+            if node and cli.is_file() and cmd != [node, str(cli)]:
+                return ensure_daemon([node, str(cli)], env)
+        if run("--help", 6).returncode or b"no complete local package" in result.stderr:
+            return False
+        raise ValueError("Codex 共享后台启动失败，请检查 codex app-server daemon start")
+    return True
+
+
 def edge_server():
     if os.name != "nt":
         return None
@@ -268,20 +305,7 @@ class Runtime:
             "CODEX_THREAD_ID",
         ):
             env.pop(key, None)
-        try:
-            status = subprocess.run(
-                cmd + ["app-server", "daemon", "version"],
-                capture_output=True,
-                env=env,
-                timeout=6,
-                creationflags=NO_WINDOW,
-            )
-            self.shared = (
-                status.returncode == 0
-                and json.loads(status.stdout).get("status") == "running"
-            )
-        except (ValueError, subprocess.TimeoutExpired):
-            self.shared = False
+        self.shared = ensure_daemon(cmd, env)
         if not self.shared:
             cmd = cmd + windows_runtime_args(cmd, env)
         args = ["proxy"] if self.shared else ["--listen", "stdio://"]
@@ -313,7 +337,7 @@ class Runtime:
                     "clientInfo": {
                         "name": "multicodex",
                         "title": "MultiCodex",
-                        "version": "0.2.17",
+                        "version": "0.2.18",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -712,10 +736,14 @@ class Runtime:
                 state.pop(sid, None)
             self.requests = {k: v for k, v in self.requests.items() if v[1] != sid}
 
+    def pending_input(self, sid):
+        return sid in self.async_questions or any(
+            owner == sid for _, owner, _, _ in self.requests.values()
+        )
+
     def needs_attention(self, sid):
         return (
-            sid in self.async_questions
-            or any(owner == sid for _, owner, _, _ in self.requests.values())
+            self.pending_input(sid)
             or (self.goals.get(sid) or {}).get("status") == "active"
         )
 
@@ -754,15 +782,17 @@ class Runtime:
                 self.release_when_idle.discard(sid)
                 return {"status": "cancelled"}
             turn = self.active.get(sid)
-            if self.needs_attention(sid) or (
-                turn and (not self.shared or data.get("whenIdle"))
+            goal = (self.goals.get(sid) or {}).get("status") == "active"
+            if self.pending_input(sid) or (
+                (turn or goal) and (not self.shared or data.get("whenIdle"))
             ):
                 if not data.get("whenIdle"):
                     return {"status": "confirmIdle"}
                 self.release_when_idle.add(sid)
                 return {"status": "queued"}
-            if turn and data.get("turn") != turn:
-                return {"status": "confirmActive", "turn": turn}
+            token = turn or ("goal" if goal else None)
+            if token and data.get("turn") != token:
+                return {"status": "confirmActive", "turn": token}
         # Do not call ensure()/attach() here. Acting on a detached session
         # must never load the thread or start a replacement process.
         try:
@@ -781,6 +811,18 @@ class Runtime:
         self.forget(sid)
         return result
 
+    def loaded_here(self, sid):
+        if not self.shared:
+            return False
+        cursor = None
+        while True:
+            page = self.call("thread/loaded/list", {"cursor": cursor})
+            if sid in page["data"]:
+                return True
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return False
+
     def attach(self, sid):
         if sid in self.attached:
             return
@@ -788,7 +830,7 @@ class Runtime:
         if r.get("archived"):
             raise ValueError("请先取消归档")
         self.ensure()
-        if history(sid).get("running") and not self.shared:
+        if history(sid).get("running") and not self.loaded_here(sid):
             raise ValueError("原客户端可能仍在执行任务，请等它结束，或从此会话创建分支")
         args = {"threadId": sid, "excludeTurns": True}
         if self.shared:
@@ -807,6 +849,12 @@ class Runtime:
                 raise ValueError("原客户端暂不允许直接输入")
             raise ValueError("恢复后的提供商不一致，已取消发送")
         self.remember(res)
+        if self.shared:
+            # A resumed thread may already have a goal without an update event.
+            try:
+                self.goal(sid, {"action": "get"})
+            except ValueError:
+                pass  # Older servers do not implement thread/goal/get.
 
     def start(self, data):
         cwd = Path(data.get("cwd") or Path.home()).expanduser()

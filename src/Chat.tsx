@@ -1069,7 +1069,9 @@ export default function Chat({
                 live.detachPending
                   ? '已设置空闲后断开，点击取消'
                   : live.connected
-                    ? '断开本会话，保留历史记录'
+                    ? live.shared
+                      ? '已连接共享后台，断开后仍可跟随进度'
+                      : '当前使用独立进程，运行中只能预约断开'
                     : '仅同步历史，点击连接此会话'
               }
               disabled={busy}
@@ -1090,7 +1092,13 @@ export default function Chat({
               ) : (
                 <>
                   <Plug size={14} />
-                  {live.detached ? '已断开 · 重连' : running ? '连接当前任务' : '连接会话'}
+                  {live.detached
+                    ? running
+                      ? '跟随中 · 接手'
+                      : '已断开 · 重连'
+                    : running
+                      ? '连接当前任务'
+                      : '连接会话'}
                 </>
               )}
             </button>

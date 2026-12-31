@@ -68,6 +68,7 @@ export type Permission = 'read-only' | 'workspace-write' | 'danger-full-access'
 export type Live = {
   permission?: Permission | 'custom' | null
   goal?: Goal | null
+  shared?: boolean
   connected?: boolean
   detached?: boolean
   detachPending?: boolean
@@ -130,13 +131,17 @@ export async function changeConnection(host: string, sid: string, action: Connec
   if (result.status === 'confirmActive') {
     if (
       !confirm(
-        '任务将在共享后台继续运行。断开后请用连接到同一后台的客户端接手，以便处理后续提问和审批。现在断开？',
+        '断开后任务将在 Codex 后台继续，当前窗口只跟随进度。后续提问和审批需重新连接或由同一后台的其他客户端处理。现在断开？',
       )
     )
       return
     result = await detach({ turn: result.turn })
   } else if (result.status === 'confirmIdle') {
-    if (!confirm('当前会话有任务、活动目标或待答请求。要在这些事项结束后自动断开吗？期间可以取消。'))
+    if (
+      !confirm(
+        '当前有待答请求，或此任务由旧版独立进程执行。要在这些事项结束后自动断开吗？期间可以取消。',
+      )
+    )
       return
     result = await detach({ whenIdle: true })
   }

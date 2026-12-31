@@ -27,8 +27,9 @@ class Mock(BaseHTTPRequestHandler):
             self.server.received_image = True
         if getattr(self.server, "hold", False):
             self.server.arrived.set()
-            self.server.release.wait(timeout=8)
-            return
+            self.server.release.wait(timeout=20)
+            if self.server.hold:
+                return
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -106,7 +107,9 @@ sys.path.insert(0, str(root))
 mock = ThreadingHTTPServer(("127.0.0.1", 0), Mock)
 threading.Thread(target=mock.serve_forever, daemon=True).start()
 (root / ".tmp").mkdir(exist_ok=True)
-t = tempfile.TemporaryDirectory(dir=root / ".tmp", ignore_cleanup_errors=True)
+t = tempfile.TemporaryDirectory(
+    dir=Path.home(), prefix=".mc-", ignore_cleanup_errors=True
+)
 dir = Path(t.name)
 home = dir / "home"
 home.mkdir()
@@ -205,7 +208,7 @@ try:
     until(lambda: inventory()[0]["title"] == "fixture title")
     assert c.action("detach", sid, {})["status"] == "unsubscribed"
     assert c.snapshot(sid)["detached"]
-    until(lambda: sid not in c.call("thread/loaded/list", {})["data"])
+    assert c.shared
     assert history(sid)["rows"]
     other = Runtime()
     try:
@@ -219,11 +222,35 @@ try:
     assert c.snapshot(sid)["connected"]
     assert c.action("fork", sid, {})["id"] != sid
     mock.hold = True
+    c.action("send", sid, dict(text="background", mode="default"))
+    until(mock.arrived.is_set)
+    turn = c.snapshot(sid)["turn"]
+    assert turn
+    assert c.action("detach", sid, dict(turn=turn))["status"] == "unsubscribed"
+    c.close()
+    mock.hold = False
+    mock.release.set()
+    until(
+        lambda: (
+            sum(row["text"] == "MultiCodex fixture" for row in history(sid)["rows"])
+            >= 2
+        )
+    )
+    until(lambda: not history(sid)["running"])
+    mock.arrived.clear()
+    mock.release.clear()
+    mock.hold = True
+    c = Runtime()
     c.action("send", sid, dict(text="wait", mode="default"))
     until(mock.arrived.is_set)
     turn = c.snapshot(sid)["turn"]
     assert turn
-    assert c.action("detach", sid, {})["status"] == "confirmIdle"
+    assert c.action("detach", sid, {})["status"] == "confirmActive"
+    assert c.action("detach", sid, dict(turn=turn))["status"] == "unsubscribed"
+    c.close()
+    c = Runtime()
+    c.action("attach", sid, {})
+    assert c.snapshot(sid)["turn"] == turn, c.snapshot(sid)
     assert c.action("detach", sid, dict(whenIdle=True))["status"] == "queued"
     c.action("steer", sid, dict(turn=turn, text="follow-up"))
     c.action("interrupt", sid, dict(turn=turn))
@@ -251,6 +278,14 @@ try:
             t["id"] == gid and t["title"] == "offline goal" for t in inventory()
         )
     )
+    turn = c.snapshot(gid)["turn"]
+    assert turn
+    assert c.action("detach", gid, dict(turn=turn))["status"] == "unsubscribed"
+    c.close()
+    c = Runtime()
+    c.action("attach", gid, {})
+    assert c.snapshot(gid)["turn"] == turn
+    assert c.snapshot(gid)["goal"]["status"] == "active"
     assert c.action("goal", gid, dict(action="pause"))["goal"]["status"] == "paused"
     c.action("interrupt", gid, dict(turn=c.snapshot(gid)["turn"]))
     until(lambda: not c.snapshot(gid)["turn"])
@@ -268,11 +303,19 @@ try:
     c.action("interrupt", gid, dict(turn=c.snapshot(gid)["turn"]))
     until(lambda: not c.snapshot(gid)["turn"])
     print(
-        "Passed: native start, image, question, reply, stream, rename, detach, second client, reattach, fork, steer, interrupt, archive, restore, goals"
+        "Passed: native start, image, question, reply, stream, rename, unattended completion, live handoff, second client, reattach, fork, steer, interrupt, archive, restore, goals"
     )
 finally:
     mock.release.set()
     c.close()
     mock.shutdown()
     mock.server_close()
+    from runtime import codex_command
+
+    subprocess.run(
+        codex_command() + ["app-server", "daemon", "stop"],
+        capture_output=True,
+        check=True,
+        timeout=90,
+    )
     t.cleanup()
