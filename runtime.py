@@ -337,7 +337,7 @@ class Runtime:
                     "clientInfo": {
                         "name": "multicodex",
                         "title": "MultiCodex",
-                        "version": "0.2.18",
+                        "version": "0.2.19",
                     },
                     "capabilities": {"experimentalApi": True},
                 },
@@ -903,6 +903,11 @@ class Runtime:
                 sid = new["id"]
             else:
                 self.attach(sid)
+            if action in ("start", "resume") and data.get("effort"):
+                settings = {"threadId": sid, "effort": data["effort"]}
+                if data.get("model"):
+                    settings["model"] = data["model"]
+                self.call("thread/settings/update", settings)
             args["threadId"] = sid
             if action == "clear":
                 self.call("thread/goal/clear", args)

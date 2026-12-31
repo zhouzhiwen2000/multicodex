@@ -18,6 +18,7 @@ class Mock(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        self.server.effort = (json.loads(body).get("reasoning") or {}).get("effort")
         for item in json.loads(body).get("input", []):
             if item.get("type") == "function_call_output" and item.get(
                 "call_id"
@@ -158,12 +159,14 @@ try:
             cwd=str(work),
             text="offline test",
             mode="plan",
+            effort="high",
             images=[png],
             permission="read-only",
         ),
     )
     sid = r["new"]["id"]
     until(lambda: c.snapshot(sid).get("prompts"))
+    assert mock.effort == "high", mock.effort
     prompt = c.snapshot(sid)["prompts"][0]
     assert prompt["method"] == "item/tool/requestUserInput"
     assert c.action("detach", sid, {})["status"] == "confirmIdle"
@@ -268,10 +271,17 @@ try:
     result = c.action(
         "goal",
         "",
-        dict(action="start", cwd=str(work), objective="offline goal", tokenBudget=500),
+        dict(
+            action="start",
+            cwd=str(work),
+            objective="offline goal",
+            tokenBudget=500,
+            effort="low",
+        ),
     )
     gid = result["new"]["id"]
     until(mock.arrived.is_set)
+    assert mock.effort == "low", mock.effort
     assert c.snapshot(gid)["goal"]["status"] == "active"
     until(
         lambda: any(

@@ -30,7 +30,7 @@ import {
 import { PluginPicker } from './PluginPicker'
 import { edgePrompt, isolatedPrompt, browserMode, pluginQuery, insertPlugin } from './plugins'
 import { CommandMenu } from './CommandMenu'
-import { effortLabel } from './effort'
+import { effortLabel, reasoningKey, resolveEffort, changeModel, type ReasoningChoice } from './effort'
 import { reconcilePending, type PendingMessage } from './pending'
 import { GoalDialog, goalStatus } from './GoalDialog'
 import { parseCommand, slashMenu, type Command } from './slash'
@@ -133,9 +133,13 @@ export default function Chat({
   const [text, setText] = useState(() => saved('draft:' + host.id + sid, '')),
     [attachments, setAttachments] = useState<Attachment[]>([])
   const [uploading, setUploading] = useState('')
-  const [models, setModels] = useState<Model[]>([]),
-    [model, setModel] = useState(''),
-    [effort, setEffort] = useState('')
+  const [models, setModels] = useState<Model[]>([])
+  const [choice, setChoice] = useSaved<ReasoningChoice>(reasoningKey(host.id, sid), {})
+  const model = choice.model || ''
+  const effort = resolveEffort(choice, thread?.effort)
+  function rememberNewThread(id: string) {
+    save(reasoningKey(host.id, id), choice)
+  }
   const [plan, setPlan] = useSaved('plan:' + host.id + sid, false)
   const [goalDialog, setGoalDialog] = useState<{ initial: string; fromMenu: boolean }>()
   const [highlight, setHighlight] = useState(0)
@@ -402,6 +406,7 @@ export default function Chat({
         effort,
         mode: planning ? 'plan' : 'default',
       })
+      if (result.new) rememberNewThread(result.new.id)
       save(draft, '')
       refresh()
       if (!alive.current) return
@@ -554,6 +559,7 @@ export default function Chat({
           permission={newPermission}
           cwd={cwd}
           model={model}
+          effort={effort}
           initial={goalDialog.initial}
           close={() => {
             setGoalDialog(undefined)
@@ -562,6 +568,7 @@ export default function Chat({
           done={(result) => {
             if (goalDialog.fromMenu) edit('')
             setGoalDialog(undefined)
+            if (result.new) rememberNewThread(result.new.id)
             if (result.warning) notify(result.warning)
             refresh()
             if (!alive.current) return
@@ -956,7 +963,7 @@ export default function Chat({
                     <b>模型</b>
                     <button
                       onClick={() => {
-                        setModel('')
+                        setChoice(model ? {} : choice)
                         setPopup('')
                       }}
                     >
@@ -973,8 +980,7 @@ export default function Chat({
                         <button
                           key={m.name}
                           onClick={() => {
-                            setModel(m.name)
-                            setEffort('')
+                            setChoice(changeModel(m.name, effort, m.efforts))
                             setPopup('')
                           }}
                         >
@@ -988,21 +994,21 @@ export default function Chat({
               </div>
               <div className="toolselect">
                 <button title="Reasoning effort" onClick={() => openPicker('effort')} disabled={active}>
-                  <span>{effortLabel(effort || thread?.effort)}</span>
+                  <span>{effortLabel(effort)}</span>
                   <ChevronDown size={14} />
                 </button>
                 {popup === 'effort' && (
                   <div className="popup effort">
                     <b>Reasoning effort</b>
-                    {['', ...efforts].map((v) => (
+                    {Array.from(new Set(['', ...efforts, effort])).map((v) => (
                       <button
                         key={v}
                         onClick={() => {
-                          setEffort(v)
+                          setChoice({ ...choice, effort: v })
                           setPopup('')
                         }}
                       >
-                        {v ? effortLabel(v) : 'Session default'}
+                        {effortLabel(v)}
                         {effort === v && <Check size={14} />}
                       </button>
                     ))}

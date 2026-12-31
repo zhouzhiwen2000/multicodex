@@ -17,13 +17,14 @@ type Props = {
   sid: string
   cwd: string
   model: string
+  effort: string
   permission?: Permission
   initial: string
   close: () => void
   done: (result: Result) => void
 }
 
-export function GoalDialog({ host, sid, cwd, model, permission, initial, close, done }: Props) {
+export function GoalDialog({ host, sid, cwd, model, effort, permission, initial, close, done }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [goal, setGoal] = useState<Goal | null>(null)
   const [objective, edit] = useState(initial)
@@ -73,6 +74,7 @@ export function GoalDialog({ host, sid, cwd, model, permission, initial, close, 
         action,
         cwd,
         model,
+        effort,
         objective: objective.trim(),
         tokenBudget: budget ? Number(budget) : null,
       })
